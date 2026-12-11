@@ -407,8 +407,7 @@ export default function AiListingBuilder() {
       }
     }
 
-    // Falls back to the phone when Supabase isn't configured, or when the Supabase write fails
-    // (until plan 3 moves lib/supabase/listings.ts to the shared schema's column names).
+    // Falls back to the phone when Supabase isn't configured, or when the Supabase write fails.
     const id = newId("local-");
     const listing = buildListing(id, "me", images);
     await addStoredListing(listing);

@@ -12,7 +12,7 @@ import { useDiscovery } from "../../lib/store/discovery";
 import { haptic } from "../../lib/ui/haptics";
 import { getBookingRequests, getSavedListingIds, getStoredListings } from "../../lib/mock/storage";
 import { useSession } from "../../lib/auth/session";
-import { signOut } from "../../lib/auth/service";
+import { deleteAccount, signOut } from "../../lib/auth/service";
 
 type MenuItem = { icon: keyof typeof Ionicons.glyphMap; label: string; route: string };
 
@@ -40,6 +40,7 @@ export default function ProfileScreen() {
   const setOnboardingDone = useDiscovery((s) => s.setOnboardingDone);
   const resetAll = useDiscovery((s) => s.resetAll);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<"idle" | "confirm" | "deleting" | "failed">("idle");
   const session = useSession();
   const displayName = session.status === "signedIn" ? session.fullName || session.email.split("@")[0] : "";
 
@@ -53,6 +54,17 @@ export default function ProfileScreen() {
     }
     setConfirmReset(false);
     void resetAll().then(() => router.replace("/intro"));
+  }
+
+  // Permanent, so it takes a second, deliberate tap on a button that says what goes.
+  async function removeAccount() {
+    haptic.select();
+    setDeleteStep("deleting");
+    const { ok } = await deleteAccount();
+    if (!ok) return setDeleteStep("failed");
+    await resetAll();
+    setDeleteStep("idle");
+    router.replace("/intro");
   }
 
   useFocusEffect(
@@ -98,7 +110,7 @@ export default function ProfileScreen() {
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.hostCard} onPress={() => router.push("/(tabs)/ai")}>
           <View style={{ flex: 1 }}>
             <Text style={styles.hostTitle}>List your home with Suzi</Text>
-            <Text style={styles.hostBody}>Upload photos — Suzi writes the exposé, FAQ and translations. €20/month, no commission.</Text>
+            <Text style={styles.hostBody}>Upload photos — Suzi writes the exposé, FAQ and translations. Free to list, no commission.</Text>
           </View>
           <Image source={{ uri: "https://picsum.photos/seed/zouza-profile-host/200/200" }} style={styles.hostImage} />
         </PressableScale>
@@ -150,6 +162,35 @@ export default function ProfileScreen() {
           >
             <Text style={styles.logout}>Log out</Text>
           </PressableScale>
+        ) : null}
+        {session.status === "signedIn" ? (
+          <View style={styles.danger}>
+            {deleteStep === "idle" ? (
+              <PressableScale pressedScale={0.96} accessibilityRole="button" hitSlop={8} onPress={() => setDeleteStep("confirm")} style={{ alignSelf: "flex-start" }}>
+                <Text style={styles.deleteLink}>Delete account</Text>
+              </PressableScale>
+            ) : (
+              <>
+                <Text style={styles.menuSub}>
+                  {deleteStep === "failed"
+                    ? "We couldn't delete your account. Check your connection and try again, or write to info@zouza.ai."
+                    : "This permanently removes your account, your listings and their photos, and your messages. It cannot be undone."}
+                </Text>
+                <Button
+                  label={deleteStep === "deleting" ? "Deleting…" : "Delete my account for good"}
+                  variant="dark"
+                  size="sm"
+                  disabled={deleteStep === "deleting"}
+                  onPress={() => void removeAccount()}
+                />
+                {deleteStep !== "deleting" ? (
+                  <PressableScale pressedScale={0.96} accessibilityRole="button" hitSlop={8} onPress={() => setDeleteStep("idle")} style={{ alignSelf: "flex-start" }}>
+                    <Text style={styles.logout}>Keep my account</Text>
+                  </PressableScale>
+                ) : null}
+              </>
+            )}
+          </View>
         ) : null}
         <Text style={styles.version}>Version 1.0.0</Text>
       </ScrollView>
@@ -204,5 +245,7 @@ const styles = StyleSheet.create({
   menuLabel: { ...typography.body, color: colors.text, flex: 1 },
   menuSub: { ...typography.micro, color: colors.textSecondary, marginTop: 2 },
   logout: { ...typography.body, color: colors.text, textDecorationLine: "underline" },
+  danger: { marginTop: spacing.md, gap: spacing.sm, alignItems: "flex-start" },
+  deleteLink: { ...typography.small, color: colors.error, textDecorationLine: "underline" },
   version: { ...typography.micro, color: colors.textSecondary, marginTop: spacing.lg },
 });

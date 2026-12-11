@@ -6,17 +6,17 @@ import { Divider } from "../components/ui/Divider";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 
 /**
- * Pricing, as decided 2026-10-08: tenants and buyers pay nothing; owners
- * pay a flat €20/month while a listing is live; Zouza takes no transaction
- * fees of any kind. Mirrors /pricing on zouza.ai — keep the two in step.
+ * Pricing at launch (decided 2026-11-21): listing is free and Zouza takes no transaction fees.
+ * Any paid plan sold inside the app must go through in-app purchase (App Store 3.1.1), so the
+ * app mentions none until that exists.
  */
 export default function PricingScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>No fees. One subscription.</Text>
-        <Text style={styles.subtitle}>Searching, browsing, talking to Suzi and enquiring are free. Owners pay a flat €20 a month while a listing is live.</Text>
+        <Text style={styles.title}>Free to search. Free to list.</Text>
+        <Text style={styles.subtitle}>Searching, talking to Suzi, enquiring and listing your home are all free.</Text>
 
         <View style={styles.plans}>
           <Card>
@@ -26,10 +26,8 @@ export default function PricingScreen() {
           </Card>
           <Card>
             <Text style={styles.planWho}>Owners</Text>
-            <Text style={styles.planPrice}>
-              €20 <Text style={styles.planUnit}>/ month</Text>
-            </Text>
-            <Text style={styles.planBody}>Creating and previewing a listing is free. The subscription starts when you publish and keeps the listing live. Cancel any month, no contract.</Text>
+            <Text style={styles.planPrice}>Free</Text>
+            <Text style={styles.planBody}>Create, preview and publish your listing at no cost. No commission when you rent or sell.</Text>
           </Card>
         </View>
 
@@ -73,7 +71,6 @@ const styles = StyleSheet.create({
   plans: { gap: spacing.md },
   planWho: { ...typography.smallBold, color: colors.textSecondary, textTransform: "uppercase", letterSpacing: 0.4 },
   planPrice: { ...typography.display, color: colors.text, marginTop: spacing.sm },
-  planUnit: { ...typography.body, color: colors.textSecondary },
   planBody: { ...typography.small, lineHeight: 20, color: colors.textSecondary, marginTop: spacing.sm },
   sectionTitle: { ...typography.h2, color: colors.text, marginBottom: spacing.sm },
   sectionBody: { ...typography.small, color: colors.textSecondary, marginBottom: spacing.sm },
