@@ -32,6 +32,18 @@ export const updatePassword = async (password: string) => (api ? api.updatePassw
 export const signOut = async () => (api ? api.signOut() : notConfigured);
 export const completeFromUrl = async (r: AuthUrlResult) => (api ? api.completeFromUrl(r) : notConfigured);
 
+/**
+ * Erases the signed-in account on the server (the delete-account Edge Function removes photos,
+ * listings, messages and the login), then drops the session on this phone.
+ */
+export async function deleteAccount(): Promise<{ ok: boolean }> {
+  if (!supabase) return { ok: false };
+  const { error } = await supabase.functions.invoke("delete-account", { method: "POST" });
+  if (error) return { ok: false };
+  await signOut();
+  return { ok: true };
+}
+
 /** Read-only lookup of the current Supabase user id — does not create a session. */
 export async function getCurrentUserId(): Promise<string | null> {
   if (!isSupabaseConfigured || !supabase) return null;

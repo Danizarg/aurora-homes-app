@@ -1,6 +1,6 @@
 // Supabase client for Zouza: one project shared with zouza.ai. The schema lives in the website
-// repo (aurora-homes/supabase/migrations); types/database.ts is generated from it. The client is
-// typed with it in plan 3, together with the listings column fix (lib/supabase/listings.ts).
+// repo (aurora-homes/supabase/migrations); types/database.ts is generated from it. Listing column
+// names are mapped in lib/supabase/listingRow.ts.
 //
 // Setup: put EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY (the publishable key) in
 // .env. Without them the app runs on local mock data (see lib/mock) and accounts are unavailable.
