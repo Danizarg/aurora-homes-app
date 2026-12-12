@@ -7,28 +7,27 @@ import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { ListingCard } from "../../components/listings/ListingCard";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Reveal } from "../../components/ui/Reveal";
-import { getSavedListingIds, getStoredListings, toggleSavedListing } from "../../lib/mock/storage";
-import { getListingById } from "../../lib/mock/listings";
+import { getSavedListingIds, toggleSavedListing } from "../../lib/storage/saved";
+import { findListings } from "../../lib/listings/lookup";
 import type { Listing } from "../../types";
 
 export default function SavedHomesScreen() {
-  const [ids, setIds] = useState<string[]>([]);
-  const [stored, setStored] = useState<Listing[]>([]);
+  const [listings, setListings] = useState<Listing[]>([]);
   // The count and the empty state wait for the first read, so neither
   // "0 homes" nor "Nothing saved yet" flashes up ahead of the saved homes.
   const [loaded, setLoaded] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
-      getSavedListingIds().then(setIds).finally(() => setLoaded(true));
-      getStoredListings().then(setStored);
+      getSavedListingIds()
+        .then(async (ids) => setListings(await findListings(ids)))
+        .finally(() => setLoaded(true));
     }, [])
   );
 
-  const listings = ids.map((id) => getListingById(id) ?? stored.find((l) => l.id === id)).filter(Boolean) as Listing[];
-
   async function toggle(id: string) {
-    setIds(await toggleSavedListing(id));
+    const ids = await toggleSavedListing(id);
+    setListings((all) => all.filter((l) => ids.includes(l.id)));
   }
 
   return (

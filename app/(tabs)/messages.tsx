@@ -10,8 +10,9 @@ import { IconButton } from "../../components/ui/IconButton";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { PressableScale } from "../../components/ui/PressableScale";
 import { Reveal } from "../../components/ui/Reveal";
-import { getConversations, getStoredListings } from "../../lib/mock/storage";
-import { getListingById } from "../../lib/mock/listings";
+import { findListings } from "../../lib/listings/lookup";
+import { useSession } from "../../lib/auth/session";
+import { fetchConversations } from "../../lib/supabase/social";
 import type { Conversation, Listing } from "../../types";
 
 type Filter = "all" | "unread" | "bookings";
@@ -28,16 +29,31 @@ function relativeTime(iso: string) {
 export default function MessagesScreen() {
   const [filter, setFilter] = useState<Filter>("all");
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [stored, setStored] = useState<Listing[]>([]);
+  const [homes, setHomes] = useState<Listing[]>([]);
+  const [failed, setFailed] = useState(false);
+  const session = useSession();
+  const me = session.status === "signedIn" ? session.userId : null;
   // The empty state waits for the first read, so "You don't have any
   // messages" never flashes up ahead of the conversations themselves.
   const [loaded, setLoaded] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
-      getConversations().then(setConversations).finally(() => setLoaded(true));
-      getStoredListings().then(setStored);
-    }, [])
+      if (session.status === "loading") return;
+      if (!me) {
+        setConversations([]);
+        setLoaded(true);
+        return;
+      }
+      fetchConversations(me)
+        .then(async (found) => {
+          setConversations(found);
+          setFailed(false);
+          setHomes(await findListings(found.map((c) => c.listing_id)));
+        })
+        .catch(() => setFailed(true))
+        .finally(() => setLoaded(true));
+    }, [me, session.status])
   );
 
   const visible = useMemo(() => {
@@ -51,7 +67,6 @@ export default function MessagesScreen() {
       <View style={styles.header}>
         <Text style={styles.title}>Messages</Text>
         <View style={styles.headerActions}>
-          <IconButton icon="search" accessibilityLabel="Search messages" size={40} variant="outline" />
           <IconButton icon="calendar-outline" accessibilityLabel="Bookings and viewings" size={40} variant="outline" onPress={() => router.push("/bookings")} />
         </View>
       </View>
@@ -69,14 +84,14 @@ export default function MessagesScreen() {
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           !loaded ? undefined : <EmptyState
-            title="You don’t have any messages"
-            subtitle="When you request dates or message an owner, the conversation shows up here."
-            actionLabel="Start exploring"
-            onAction={() => router.push("/(tabs)")}
+            title={!me ? "Log in to see your messages" : failed ? "Couldn’t load your messages" : "You don’t have any messages"}
+            subtitle={!me ? "Messages between you and owners are kept with your account." : failed ? "Check your connection, then open this tab again." : "When you request dates or message an owner, the conversation shows up here."}
+            actionLabel={!me ? "Log in" : "Start exploring"}
+            onAction={() => router.push(!me ? "/auth/login" : "/(tabs)")}
           />
         }
         renderItem={({ item, index }) => {
-          const listing = getListingById(item.listing_id) ?? stored.find((l) => l.id === item.listing_id);
+          const listing = homes.find((l) => l.id === item.listing_id);
           const thumb = listing?.images[0]?.uri;
           return (
             <Reveal index={index}>

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Image, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -10,9 +10,13 @@ import { PressableScale } from "../../components/ui/PressableScale";
 import { Button } from "../../components/ui/Button";
 import { useDiscovery } from "../../lib/store/discovery";
 import { haptic } from "../../lib/ui/haptics";
-import { getBookingRequests, getSavedListingIds, getStoredListings } from "../../lib/mock/storage";
+import { getSavedListingIds } from "../../lib/storage/saved";
+import { fetchMyListings } from "../../lib/supabase/listings";
+import { fetchBlocked, fetchRequests, unblockUser } from "../../lib/supabase/social";
+import { invalidateRemoteListings } from "../../lib/search/service";
 import { useSession } from "../../lib/auth/session";
 import { deleteAccount, signOut } from "../../lib/auth/service";
+import { hasAiConsent, setAiConsent } from "../../lib/ai/consent";
 
 type MenuItem = { icon: keyof typeof Ionicons.glyphMap; label: string; route: string };
 
@@ -20,7 +24,6 @@ const settings: MenuItem[] = [
   { icon: "business-outline", label: "Owner dashboard", route: "/owner-dashboard" },
   { icon: "shield-checkmark-outline", label: "Trust & verification", route: "/trust" },
   { icon: "pricetag-outline", label: "Pricing & fees", route: "/pricing" },
-  { icon: "notifications-outline", label: "Notifications", route: "/(tabs)/messages" },
 ];
 
 const support: MenuItem[] = [
@@ -40,8 +43,11 @@ export default function ProfileScreen() {
   const setOnboardingDone = useDiscovery((s) => s.setOnboardingDone);
   const resetAll = useDiscovery((s) => s.resetAll);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [aiAllowed, setAiAllowed] = useState(false);
+  const [blocked, setBlocked] = useState<{ id: string; name: string }[]>([]);
   const [deleteStep, setDeleteStep] = useState<"idle" | "confirm" | "deleting" | "failed">("idle");
   const session = useSession();
+  const userId = session.status === "signedIn" ? session.userId : null;
   const displayName = session.status === "signedIn" ? session.fullName || session.email.split("@")[0] : "";
 
   // Two taps within a few seconds, so a stray touch can't wipe the device state.
@@ -54,6 +60,14 @@ export default function ProfileScreen() {
     }
     setConfirmReset(false);
     void resetAll().then(() => router.replace("/intro"));
+  }
+
+  async function unblock(id: string) {
+    if (!userId) return;
+    const result = await unblockUser(userId, id);
+    if (!result.ok) return;
+    invalidateRemoteListings();
+    setBlocked((all) => all.filter((b) => b.id !== id));
   }
 
   // Permanent, so it takes a second, deliberate tap on a button that says what goes.
@@ -70,9 +84,17 @@ export default function ProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       getSavedListingIds().then((ids) => setSavedCount(ids.length));
-      getStoredListings().then((listings) => setMyListingsCount(listings.length));
-      getBookingRequests().then((b) => setBookingsCount(b.filter((x) => x.status !== "declined").length));
-    }, [])
+      Promise.resolve(userId ? fetchMyListings(userId) : []).then((mine) => setMyListingsCount(mine.length));
+      void hasAiConsent().then(setAiAllowed);
+      if (!userId) {
+        setBlocked([]);
+        return setBookingsCount(0);
+      }
+      fetchBlocked(userId).then(setBlocked).catch(() => {});
+      fetchRequests(userId)
+        .then(({ made }) => setBookingsCount(made.filter((x) => x.status === "pending" || x.status === "confirmed").length))
+        .catch(() => {});
+    }, [userId])
   );
 
   return (
@@ -80,7 +102,6 @@ export default function ProfileScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>Profile</Text>
-          <Ionicons name="notifications-outline" size={26} color={colors.text} />
         </View>
 
         <View style={styles.identityCard}>
@@ -110,9 +131,9 @@ export default function ProfileScreen() {
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.hostCard} onPress={() => router.push("/(tabs)/ai")}>
           <View style={{ flex: 1 }}>
             <Text style={styles.hostTitle}>List your home with Suzi</Text>
-            <Text style={styles.hostBody}>Upload photos — Suzi writes the exposé, FAQ and translations. Free to list, no commission.</Text>
+            <Text style={styles.hostBody}>Upload photos and answer a few questions. Suzi writes the listing. Free to list, no commission.</Text>
           </View>
-          <Image source={{ uri: "https://picsum.photos/seed/zouza-profile-host/200/200" }} style={styles.hostImage} />
+          <Ionicons name="camera-outline" size={32} color={colors.text} />
         </PressableScale>
 
         <Text style={styles.sectionTitle}>Settings</Text>
@@ -127,6 +148,14 @@ export default function ProfileScreen() {
           <Ionicons name="volume-high-outline" size={24} color={colors.text} />
           <Text style={styles.menuLabel}>Suza speaks her replies</Text>
           <Switch value={voice.speak} onValueChange={(v) => setVoice({ speak: v })} trackColor={{ true: colors.text, false: colors.border }} thumbColor={colors.white} />
+        </View>
+        <View style={styles.menuRow}>
+          <Ionicons name="sparkles-outline" size={24} color={colors.text} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.menuLabel}>Allow AI services</Text>
+            <Text style={styles.menuSub}>Sends what you tell Suza and your listing details to OpenAI.</Text>
+          </View>
+          <Switch value={aiAllowed} onValueChange={(v) => { setAiAllowed(v); void setAiConsent(v); }} trackColor={{ true: colors.text, false: colors.border }} thumbColor={colors.white} />
         </View>
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.menuRow} onPress={() => { setVoice({ replayIntro: true }); setOnboardingDone(false); router.replace("/intro"); }}>
           <Ionicons name="earth-outline" size={24} color={colors.text} />
@@ -143,6 +172,19 @@ export default function ProfileScreen() {
         </PressableScale>
 
         <Divider gap={spacing.md} />
+
+        {blocked.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Blocked people</Text>
+            {blocked.map((person) => (
+              <View key={person.id} style={styles.menuRow}>
+                <Text style={styles.menuLabel}>{person.name}</Text>
+                <Button label="Unblock" variant="link" size="sm" onPress={() => void unblock(person.id)} />
+              </View>
+            ))}
+            <Divider gap={spacing.md} />
+          </>
+        ) : null}
 
         <Text style={styles.sectionTitle}>Support & legal</Text>
         {support.map((item, i) => (
@@ -239,7 +281,6 @@ const styles = StyleSheet.create({
   },
   hostTitle: { ...typography.bodyBold, color: colors.text },
   hostBody: { ...typography.small, color: colors.textSecondary, marginTop: 2 },
-  hostImage: { width: 72, height: 72, borderRadius: radius.sm, backgroundColor: colors.bgSecondary },
   sectionTitle: { ...typography.h2, color: colors.text, marginBottom: spacing.sm },
   menuRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.md, gap: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.divider },
   menuLabel: { ...typography.body, color: colors.text, flex: 1 },

@@ -4,13 +4,12 @@ export default function PrivacyScreen() {
   return (
     <LegalScreenLayout
       title="Privacy Policy"
+      url="https://www.zouza.ai/legal/privacy"
       paragraphs={[
-        "Zouza collects the information you provide directly, such as your name, email, listing details, uploaded photos, and messages sent through the platform.",
-        "Listing photos and details are used to generate AI-powered marketing content (exposés, FAQs, translations, and property assistant answers) for your property.",
-        "If Supabase is configured, your data is stored securely in your project's Supabase database and storage buckets. If not configured, data is stored locally on your device only and is not transmitted anywhere.",
-        "Zouza does not sell personal data to third parties.",
-        "You may request deletion of your account and associated data at any time by contacting support.",
-        "This policy is a placeholder for demonstration purposes and will be replaced with a full privacy policy before public launch.",
+        "Zouza keeps what you give it: your name and email, your listings and photos, your messages, viewing requests and saved homes.",
+        "Your data is stored with Supabase in the EU. With your permission, what you say or type to Suzi and your listing details are sent to OpenAI to answer you. Listing photos are checked by OpenAI for content that isn’t allowed. You can switch this off in Profile.",
+        "We do not sell personal data.",
+        "You can delete your account and its data at any time from Profile, or write to info@zouza.ai.",
       ]}
     />
   );

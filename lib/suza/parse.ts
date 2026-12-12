@@ -209,7 +209,6 @@ export function parseUtterance(raw: string): ParsedUtterance {
   else if (/\bfurnished\b/i.test(text)) patch.furnished = true;
   if (/\b(sea views?|ocean views?|views? of the sea|views? of the ocean|vistas al mar)\b/i.test(text)) patch.seaView = true;
   if (/\b(dogs?|cats?|pets?|pet[- ]friendly)\b/i.test(text) && !/\bno pets?\b/i.test(text)) patch.pets = true;
-  if (/\b(verified|checked|trusted)\b/i.test(text)) patch.verifiedOnly = true;
   if (/\b(pet[- ]?friendly|with my (dog|cat))\b/i.test(text)) patch.pets = true;
 
   // ---- guests

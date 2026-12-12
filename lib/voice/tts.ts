@@ -1,16 +1,18 @@
 import * as Speech from "expo-speech";
+import { ensureAiConsent, hasAiConsent } from "../ai/consent";
 import { Platform } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import { Directory, File, Paths } from "expo-file-system";
-import { suzaEndpointReady, suzaUrl } from "../suza/api";
+import { fetch as expoFetch } from "expo/fetch";
+import { suzaEndpointReady, suzaEndpointVersion, suzaUrl } from "../suza/api";
 
 /**
  * Suza's voice.
  *
- * Preferred: the server's neural voice (app/api/suza/speak+api.ts) — a soft,
- * slightly echoing, spatial delivery synthesised on the server and streamed
- * to the device as a short stereo clip. Used whenever the server reports it
- * is configured.
+ * Preferred: the server's neural voice (zouza.ai/api/suza/speak) — a soft,
+ * slightly echoing, spatial delivery synthesised on the server and sent to
+ * the device as a short stereo clip. Used whenever the server reports it is
+ * configured.
  *
  * Fallback: the device's own speech synthesis (expo-speech), which works in
  * Expo Go and on the web with no keys. Nothing here is prerecorded.
@@ -85,40 +87,15 @@ function releasePlayer() {
 
 /** Ask the server for the clip and play it. Resolves true if it played (or started playing). */
 async function speakRemotely(text: string, id: number, options: SpeakOptions): Promise<boolean> {
-  const url = suzaUrl("/api/suza/speak");
-  if (!url) return false;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  let clipId: string;
+  let source: string;
   try {
-    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ text }), signal: controller.signal });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { id?: string };
-    if (!data.id) return false;
-    clipId = data.id;
-  } catch {
+    source = await fetchClip(text);
+  } catch (e) {
+    console.warn("[suza voice] could not fetch the clip; using the device voice", e);
     return false;
-  } finally {
-    clearTimeout(timer);
   }
   if (id !== utterance) return true; // interrupted while synthesising: nothing to play, nothing to fall back to
-
-  const clipUrl = suzaUrl(`/api/suza/clip/${encodeURIComponent(clipId)}.wav`);
-  if (!clipUrl) return false;
-
-  // The web streams the clip. Phones fetch it to a file first and play that:
-  // a plain download whose result can be checked, with no byte-range or
-  // tunnel quirks, and a repeated line costs no network at all.
-  let source = clipUrl;
-  if (Platform.OS !== "web") {
-    try {
-      source = await fetchClipToFile(clipUrl, clipId);
-    } catch (e) {
-      console.warn(`[suza voice] could not fetch clip ${clipId} from ${clipUrl}; using the device voice`, e);
-      return false;
-    }
-    if (id !== utterance) return true;
-  }
+  const clipId = clipName(text);
 
   try {
     await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
@@ -195,31 +172,68 @@ const CLIP_DIR = "suza-voice";
 /** Any real clip is far larger than this; an error body posing as a clip is not. */
 const MIN_CLIP_BYTES = 4096;
 
-// A clip being downloaded (by prefetch or speak) is shared, so a half-written file is never played.
-const downloads = new Map<string, Promise<string>>();
+/** A short, stable file name for a line in her current voice (two FNV-1a passes). */
+function clipName(text: string): string {
+  const hash = (seed: number) => {
+    let h = seed;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return (h >>> 0).toString(16).padStart(8, "0");
+  };
+  return `${suzaEndpointVersion("/api/suza/speak")}-${hash(2166136261)}${hash(1540483477)}-${text.length}`;
+}
 
-/** Fetch the clip to the app's cache as <id>.wav and return the file's address. */
-function fetchClipToFile(clipUrl: string, clipId: string): Promise<string> {
-  const running = downloads.get(clipId);
+// A clip being fetched (by prefetch or speak) is shared, so a half-written file is never played.
+const fetching = new Map<string, Promise<string>>();
+/** The web has no files: clips live as object URLs for as long as the page does. */
+const webClips = new Map<string, string>();
+
+/** The clip for a line, as an address the player can open. */
+function fetchClip(text: string): Promise<string> {
+  const name = clipName(text);
+  const running = fetching.get(name);
   if (running) return running;
-  const job = downloadClip(clipUrl, clipId).finally(() => downloads.delete(clipId));
-  downloads.set(clipId, job);
+  const job = downloadClip(name, text).finally(() => fetching.delete(name));
+  fetching.set(name, job);
   return job;
 }
 
-async function downloadClip(clipUrl: string, clipId: string): Promise<string> {
-  const dir = new Directory(Paths.cache, CLIP_DIR);
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const file = new File(dir, `${clipId}.wav`);
-  if (file.exists && (file.size ?? 0) >= MIN_CLIP_BYTES) return file.uri;
-  const fetched = await File.downloadFileAsync(clipUrl, file, { idempotent: true });
-  const size = fetched.size ?? 0;
-  if (size < MIN_CLIP_BYTES) {
-    fetched.delete();
-    throw new Error(`the server answered with ${size} bytes, not a clip`);
+async function downloadClip(name: string, text: string): Promise<string> {
+  let file: File | null = null;
+  if (Platform.OS === "web") {
+    const held = webClips.get(name);
+    if (held) return held;
+  } else {
+    const dir = new Directory(Paths.cache, CLIP_DIR);
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    file = new File(dir, `${name}.wav`);
+    if (file.exists && (file.size ?? 0) >= MIN_CLIP_BYTES) return file.uri;
   }
-  console.log(`[suza voice] fetched clip ${clipId} (${Math.round(size / 1024)} KB)`);
-  return fetched.uri;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    // The line goes in the body, so what she says never ends up in an address or a server log.
+    const res = await expoFetch(suzaUrl("/api/suza/speak"), {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "audio/wav" },
+      body: JSON.stringify({ text }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const isWav = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === "RIFF";
+    if (bytes.length < MIN_CLIP_BYTES || !isWav) throw new Error(`the server answered with ${bytes.length} bytes, not a clip`);
+    if (!file) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+      webClips.set(name, url);
+      return url;
+    }
+    file.create({ overwrite: true });
+    await file.write(bytes);
+    return file.uri;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function speakOnDevice(text: string, voice: string | undefined, id: number, options: SpeakOptions) {
@@ -258,7 +272,7 @@ export const tts = {
     const id = ++utterance;
     speaking = true;
 
-    if (!remoteBroken && (await suzaEndpointReady("/api/suza/speak"))) {
+    if (!remoteBroken && (await suzaEndpointReady("/api/suza/speak")) && (await ensureAiConsent())) {
       if (id !== utterance) return;
       const ok = await speakRemotely(trimmed, id, options);
       if (ok || id !== utterance) return;
@@ -293,15 +307,9 @@ export const tts = {
     const trimmed = text.trim();
     if (!trimmed || remoteBroken || Platform.OS === "web") return;
     try {
-      if (!(await suzaEndpointReady("/api/suza/speak"))) return;
-      const url = suzaUrl("/api/suza/speak");
-      if (!url) return;
-      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ text: trimmed }) });
-      if (!res.ok) return;
-      const data = (await res.json()) as { id?: string };
-      if (!data.id) return;
-      const clipUrl = suzaUrl(`/api/suza/clip/${encodeURIComponent(data.id)}.wav`);
-      if (clipUrl) await fetchClipToFile(clipUrl, data.id);
+      // Fetching ahead never raises the question itself: it only runs once AI is already allowed.
+      if (!(await hasAiConsent()) || !(await suzaEndpointReady("/api/suza/speak"))) return;
+      await fetchClip(trimmed);
     } catch {
       // best effort
     }

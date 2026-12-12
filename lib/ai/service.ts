@@ -1,5 +1,4 @@
-// Deterministic AI layer for Zouza — the zero-config demo and the permanent
-// fallback. The real model is reached through zouza.ai in `./suzi.ts`; the
+// The on-phone fallback for Suzi's writing and answers. The real model is reached through zouza.ai in `./suzi.ts`; the
 // app never holds a provider key. Keep these functions: when the website
 // can't be reached, they are what the user sees.
 import type { AiGeneratedContent, FaqItem } from "../../types";
@@ -34,164 +33,89 @@ export interface ListingDraftInput {
   photoCount?: number;
 }
 
-export interface DetectedFeatures {
-  pool: boolean;
-  seaView: boolean;
-  terrace: boolean;
-  garden: boolean;
-  furnished: boolean;
-  style: string;
-  modernisationLevel: string;
-  kitchenStyle: string;
-}
-
-/**
- * Mock computer-vision pass over the uploaded photos. Real integrations
- * would send the photo URIs to a vision model here and map its response
- * onto DetectedFeatures — the shape below is what the rest of the app
- * (the AI chat + generateListingContent) already expects.
- */
-export function detectFeaturesFromPhotos(addressHint: string, photoCount: number): DetectedFeatures {
-  let hash = 0;
-  for (const char of `${addressHint}-${photoCount}`) hash = (hash * 31 + char.charCodeAt(0)) % 997;
-
-  const styles = ["Modern coastal", "Classic Andalusian", "Minimalist contemporary", "Warm Mediterranean"];
-  const modernisationLevels = ["Recently renovated", "Well maintained", "Move-in ready", "Tastefully updated"];
-  const kitchenStyles = ["Open-plan modern kitchen", "Fully equipped kitchen", "Bright kitchen with breakfast bar"];
-
-  return {
-    pool: hash % 3 === 0,
-    seaView: hash % 2 === 0,
-    terrace: hash % 4 !== 3,
-    garden: hash % 5 === 0,
-    furnished: hash % 3 !== 1,
-    style: styles[hash % styles.length],
-    modernisationLevel: modernisationLevels[hash % modernisationLevels.length],
-    kitchenStyle: kitchenStyles[hash % kitchenStyles.length],
-  };
-}
-
-/** Builds the AI's opening observation message from detected features. */
-export function describeDetectedFeatures(detected: DetectedFeatures): string {
-  const spotted: string[] = ["a bright living room"];
-  if (detected.terrace) spotted.push("a private terrace");
-  spotted.push(detected.kitchenStyle.toLowerCase());
-  if (detected.pool) spotted.push("a pool");
-  if (detected.seaView) spotted.push("a sea view");
-  if (detected.garden) spotted.push("a garden");
-
-  const last = spotted.pop();
-  const list = spotted.length ? `${spotted.join(", ")}, and ${last}` : last;
-  return `I can already see ${list}. ${detected.style}, ${detected.modernisationLevel.toLowerCase()}.`;
-}
-
-const TRANSLATION_LANGS = ["English", "German", "Spanish", "French", "Italian", "Dutch"] as const;
-
 function featureList(input: ListingDraftInput): string[] {
   const features: string[] = [
     `${input.bedrooms} bedroom${input.bedrooms === 1 ? "" : "s"}`,
     `${input.bathrooms} bathroom${input.bathrooms === 1 ? "" : "s"}`,
     `${input.sizeM2} m² of living space`,
   ];
-  if (input.pool) features.push("Private or shared pool access");
+  if (input.pool) features.push("Pool");
   if (input.seaView) features.push("Sea view");
-  if (input.terrace) features.push("Private terrace");
+  if (input.terrace) features.push("Terrace");
   if (input.garden) features.push("Garden");
-  if (input.garage) features.push("Private garage");
+  if (input.garage) features.push("Parking");
   if (input.petsAllowed) features.push("Pets allowed");
   if (input.furnished) features.push("Fully furnished");
   if (input.kitchenStyle) features.push(input.kitchenStyle);
   return features;
 }
 
+/** Only questions the owner's own answers settle. */
 function buildFaq(input: ListingDraftInput): FaqItem[] {
-  return [
-    {
-      question: "Is the property still available?",
-      answer: "Yes, this listing is currently active and available.",
-    },
-    {
-      question: "Are pets allowed?",
-      answer: input.petsAllowed
-        ? "Yes, pets are welcome in this property."
-        : "Pets are not allowed in this property.",
-    },
-    {
-      question: "Is there a garage?",
-      answer: input.garage
-        ? "Yes, a private garage is included."
-        : "No private garage is listed — ask the owner about parking.",
-    },
-    {
-      question: "Is it suitable for remote work?",
-      answer: "Internet speed isn't part of this listing's data — ask the owner through the message button.",
-    },
+  const faq: FaqItem[] = [
+    { question: "Are pets allowed?", answer: input.petsAllowed ? "Yes, pets are allowed." : "No, pets are not allowed." },
+    { question: "Is there parking?", answer: input.garage ? "Yes, parking is included." : "No parking is listed. Ask the owner about it." },
+    { question: "Is it furnished?", answer: input.furnished ? "Yes, it is furnished." : "It isn't listed as furnished." },
   ];
+  if (input.intent === "rent_out" && input.deposit) {
+    faq.push({ question: "How much is the deposit?", answer: `The deposit is ${input.deposit.toLocaleString("en-GB")} €.` });
+  }
+  return faq;
 }
 
 function priceExplanation(input: ListingDraftInput): string {
-  if (input.intent === "sell") {
-    return `The asking price is ${input.priceSale?.toLocaleString("en-GB") ?? "—"} €. Estimated purchase costs (taxes, notary, registration) are typically an additional 10–13% and vary by region.`;
-  }
-  const monthly = input.priceMonthly ?? 0;
-  const utilities = input.utilitiesMonthly ?? 0;
-  const deposit = input.deposit ?? monthly;
-  const total = monthly + utilities + deposit;
-  return `Monthly rent: ${monthly} €. Utilities: ${utilities} €. Deposit: ${deposit} €. No Zouza fee. Total due at move-in: ${total} €, all of it to the owner or back to you as the deposit.`;
+  const money = (n: number) => `${n.toLocaleString("en-GB")} €`;
+  if (input.intent === "sell") return `Asking price: ${money(input.priceSale ?? 0)}. Ask a local adviser about taxes and purchase costs.`;
+  const lines = [`Monthly rent: ${money(input.priceMonthly ?? 0)}.`];
+  if (input.utilitiesMonthly) lines.push(`Utilities: ${money(input.utilitiesMonthly)} a month.`);
+  if (input.deposit) lines.push(`Deposit: ${money(input.deposit)}.`);
+  lines.push("Zouza charges no fee.");
+  return lines.join(" ");
 }
 
+/** The on-phone version of the listing, for when the server can't be reached. It adds no claims. */
 export async function generateListingContent(
   input: ListingDraftInput
 ): Promise<AiGeneratedContent> {
-  const locationLabel = `${input.addressArea}, ${input.city}`;
-  const propertyLabel = input.propertyType.charAt(0).toUpperCase() + input.propertyType.slice(1);
-  const title = `${input.seaView ? "Sea View " : ""}${propertyLabel} in ${input.city}`;
-  const shortSummary = `A ${input.bedrooms}-bedroom ${input.propertyType} in ${locationLabel}, ${
-    input.furnished ? "fully furnished and " : ""
-  }ready for ${input.intent === "sell" ? "a new owner" : "immediate move-in"}.`;
-
-  const longDescription = `This ${propertyLabel.toLowerCase()} in ${locationLabel} offers ${input.sizeM2} m² across ${input.bedrooms} bedroom${
-    input.bedrooms === 1 ? "" : "s"
-  } and ${input.bathrooms} bathroom${input.bathrooms === 1 ? "" : "s"}. ${
-    input.seaView ? "Enjoy sea views from the main living area. " : ""
-  }${input.pool ? "A pool is available on-site. " : ""}${
-    input.notes ? input.notes + " " : ""
-  }Suzi, Zouza’s assistant, answers questions about this property at any time.`;
+  const locationLabel = input.addressArea === input.city ? input.city : `${input.addressArea}, ${input.city}`;
+  const type = input.propertyType;
+  const propertyLabel = type.charAt(0).toUpperCase() + type.slice(1);
+  const rooms = `${input.bedrooms} bedroom${input.bedrooms === 1 ? "" : "s"} and ${input.bathrooms} bathroom${input.bathrooms === 1 ? "" : "s"}`;
+  const extras = [
+    input.pool && "a pool",
+    input.seaView && "a sea view",
+    input.terrace && "a terrace",
+    input.garden && "a garden",
+    input.garage && "parking",
+  ].filter(Boolean) as string[];
+  const has = extras.length ? ` It has ${extras.join(", ")}.` : "";
+  const offer = input.intent === "sell" ? "for sale" : "to rent";
 
   return {
     id: `draft-${Date.now()}`,
     listing_id: "",
-    title,
-    short_summary: shortSummary,
-    long_description: longDescription,
+    title: `${propertyLabel} ${offer} in ${input.city}`,
+    short_summary: `${propertyLabel} ${offer} in ${locationLabel}: ${rooms}, ${input.sizeM2} m².`,
+    long_description: `This ${type} in ${locationLabel} is ${offer}. It has ${input.sizeM2} m², ${rooms}.${has}${
+      input.furnished ? " It comes furnished." : ""
+    }${input.notes ? ` ${input.notes}` : ""}`,
     feature_bullets: featureList(input),
-    lifestyle_paragraph: `Living in ${input.city} means easy access to local cafés, walkable streets, and an authentic Spanish lifestyle just steps from ${locationLabel}.`,
-    location_paragraph: `Located in ${locationLabel}, this property is well connected to the city centre and everyday amenities.`,
-    ideal_profile:
-      input.positioning === "sale" || input.intent === "sell"
-        ? "Ideal for buyers looking for a long-term home or investment in a well-connected area."
-        : input.positioning === "rent_holiday"
-        ? "Ideal for holidaymakers looking for a comfortable short stay with hotel-free flexibility."
-        : "Ideal for tenants seeking a comfortable, move-in-ready home with transparent pricing.",
+    lifestyle_paragraph: "",
+    location_paragraph: `Located in ${locationLabel}.`,
+    ideal_profile: "",
     price_explanation: priceExplanation(input),
     faq: buildFaq(input),
     agent_knowledge_base: [
       `Location: ${locationLabel}`,
       `Bedrooms: ${input.bedrooms}, Bathrooms: ${input.bathrooms}, Size: ${input.sizeM2} m²`,
-      `Pool: ${input.pool ? "yes" : "no"}, Sea view: ${input.seaView ? "yes" : "no"}, Garage: ${input.garage ? "yes" : "no"}, Terrace: ${input.terrace ? "yes" : "no"}, Garden: ${input.garden ? "yes" : "no"}`,
+      `Pool: ${input.pool ? "yes" : "no"}, Sea view: ${input.seaView ? "yes" : "no"}, Parking: ${input.garage ? "yes" : "no"}, Terrace: ${input.terrace ? "yes" : "no"}, Garden: ${input.garden ? "yes" : "no"}`,
       `Pets allowed: ${input.petsAllowed ? "yes" : "no"}, Furnished: ${input.furnished ? "yes" : "no"}`,
-      input.ownerRules ? `Owner rules: ${input.ownerRules}` : "No special owner rules provided.",
+      ...(input.ownerRules ? [`Owner rules: ${input.ownerRules}`] : []),
     ],
-    translations: Object.fromEntries(
-      TRANSLATION_LANGS.map((lang) => [
-        lang,
-        lang === "English" ? shortSummary : `[${lang} translation placeholder] ${shortSummary}`,
-      ])
-    ),
   };
 }
 
-/** Deterministic mock answer engine for a listing's AI property agent. */
+/** The answer when the model can't be reached: the owner's FAQ, or an honest "ask them". */
 export function answerAgentQuestion(question: string, faq: FaqItem[]): string {
   const normalized = question.toLowerCase();
   const match = faq.find((item) => {
@@ -202,6 +126,5 @@ export function answerAgentQuestion(question: string, faq: FaqItem[]): string {
       .filter((w) => w.length > 4);
     return keywords.some((word) => normalized.includes(word));
   });
-  if (match) return match.answer;
-  return "I don't have a confirmed answer for that yet, but I've flagged your question for the owner to follow up on directly.";
+  return match ? match.answer : "I don't have that information. Send the owner a message to ask.";
 }

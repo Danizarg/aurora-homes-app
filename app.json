@@ -30,12 +30,7 @@
       "output": "static"
     },
     "plugins": [
-      [
-        "expo-router",
-        {
-          "apiRoutes": true
-        }
-      ],
+      "expo-router",
       [
         "expo-splash-screen",
         {
@@ -47,7 +42,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Zouza needs access to your photos so Suzi can write your listing from them."
+          "photosPermission": "Zouza needs access to your photos so you can add them to your listing.",
+          "cameraPermission": false
         }
       ],
       "expo-image",
@@ -61,7 +57,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Zouza uses your location to show how to get to a home: flights, driving time and directions."
+          "locationWhenInUsePermission": "Zouza uses your location to show how to get to a home: flights, driving time and directions.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": false
         }
       ],
       "expo-asset"

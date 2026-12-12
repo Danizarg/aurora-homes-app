@@ -13,7 +13,8 @@ import { Reveal } from "../components/ui/Reveal";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { SkeletonRow } from "../components/ui/Skeleton";
 import { Avatar } from "../components/ui/Avatar";
-import { getBookingRequests, getStoredListings, updateBookingStatus } from "../lib/mock/storage";
+import { ManageSheet } from "../components/listings/ManageSheet";
+import { fetchRequests, setRequestStatus } from "../lib/supabase/social";
 import { describeBooking } from "../lib/booking/dates";
 import { useSession } from "../lib/auth/session";
 import { isSupabaseConfigured } from "../lib/supabase/client";
@@ -28,27 +29,40 @@ export default function OwnerDashboardScreen() {
   // Until the first read comes back there is nothing true to say, so the page
   // holds placeholder rows instead of flashing "No published listings yet".
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const session = useSession();
   const signedOut = isSupabaseConfigured && session.status === "signedOut";
   const userId = session.status === "signedIn" ? session.userId : null;
+  const [managing, setManaging] = useState<Listing | null>(null);
+  const [version, setVersion] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
       (async () => {
         try {
-          const localListings = await getStoredListings();
-          const supabaseListings = userId ? await fetchMyListings(userId) : [];
-          setListings([...supabaseListings, ...localListings]);
-          setRequests(await getBookingRequests());
+          setListings(userId ? await fetchMyListings(userId) : []);
+          setRequests(userId ? (await fetchRequests(userId)).received : []);
+          setError(null);
+        } catch {
+          setError("Couldn’t load your requests. Check your connection.");
         } finally {
           setLoaded(true);
         }
       })();
-    }, [userId])
+      // `version` moves when a listing is edited, so the list is read again.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [userId, version])
   );
 
+  async function answer(id: string, status: "confirmed" | "declined") {
+    const result = await setRequestStatus(id, status);
+    if (!result.ok) return setError(result.message);
+    setError(null);
+    setRequests((all) => all.map((r) => (r.id === id ? { ...r, status } : r)));
+  }
+
   const published = listings.filter((l) => l.status === "published");
-  const drafts = listings.filter((l) => l.status === "draft");
+  const offline = listings.filter((l) => l.status !== "published");
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -73,44 +87,49 @@ export default function OwnerDashboardScreen() {
             {published.length === 0 ? (
               <Text style={styles.muted}>No published listings yet. Upload photos and let Suzi write your first one.</Text>
             ) : (
-              published.map((l) => <ListingRow key={l.id} listing={l} />)
+              published.map((l) => <ListingRow key={l.id} listing={l} onPress={() => setManaging(l)} />)
             )}
 
             <Divider />
 
-            <Text style={styles.sectionTitle}>Drafts ({drafts.length})</Text>
-            {drafts.length === 0 ? <Text style={styles.muted}>No drafts.</Text> : drafts.map((l) => <ListingRow key={l.id} listing={l} />)}
-
-            <Divider />
+            {offline.length > 0 ? (
+              <>
+                <Text style={styles.sectionTitle}>Not published ({offline.length})</Text>
+                {offline.map((l) => <ListingRow key={l.id} listing={l} onPress={() => setManaging(l)} />)}
+                <Divider />
+              </>
+            ) : null}
 
             <Text style={styles.sectionTitle}>Booking & viewing requests</Text>
-            {requests.length === 0 ? <Text style={styles.muted}>Requests made from any listing’s calendar appear here.</Text> : null}
+            {error ? <Text style={styles.muted}>{error}</Text> : null}
+            {requests.length === 0 ? <Text style={styles.muted}>Requests for your homes appear here.</Text> : null}
             {requests.map((r, i) => (
               <View key={r.id} style={[styles.requestRow, i === requests.length - 1 && { borderBottomWidth: 0 }]}>
-                <Avatar name="Guest" size={44} />
+                <Avatar name={r.requester_name || "Guest"} size={44} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.requestName} numberOfLines={1}>{r.listing_title}</Text>
-                  <Text style={styles.requestMeta}>{describeBooking(r)}{r.guests ? ` · ${r.guests} guests` : ""}</Text>
+                  <Text style={styles.requestMeta}>{r.requester_name ? `${r.requester_name} · ` : ""}{describeBooking(r)}{r.guests ? ` · ${r.guests} guests` : ""}</Text>
                   {r.status === "pending" ? (
                     <View style={styles.requestActions}>
-                      <Button label="Confirm" variant="dark" size="sm" onPress={async () => setRequests(await updateBookingStatus(r.id, "confirmed"))} />
-                      <Button label="Decline" variant="outline" size="sm" onPress={async () => setRequests(await updateBookingStatus(r.id, "declined"))} />
+                      <Button label="Confirm" variant="dark" size="sm" onPress={() => void answer(r.id, "confirmed")} />
+                      <Button label="Decline" variant="outline" size="sm" onPress={() => void answer(r.id, "declined")} />
                     </View>
                   ) : null}
                 </View>
-                <Badge label={r.status === "confirmed" ? "Confirmed" : r.status === "pending" ? "Pending" : "Declined"} tone={r.status === "confirmed" ? "success" : "muted"} />
+                <Badge label={r.status === "confirmed" ? "Confirmed" : r.status === "pending" ? "Pending" : r.status === "declined" ? "Declined" : "Cancelled"} tone={r.status === "confirmed" ? "success" : "muted"} />
               </View>
             ))}
           </Reveal>
         )}
       </ScrollView>
+      <ManageSheet listing={managing} onClose={() => setManaging(null)} onChanged={() => setVersion((v) => v + 1)} />
     </SafeAreaView>
   );
 }
 
-function ListingRow({ listing }: { listing: Listing }) {
+function ListingRow({ listing, onPress }: { listing: Listing; onPress: () => void }) {
   return (
-    <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.listingRow} onPress={() => router.push(`/listing/${listing.id}`)}>
+    <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.listingRow} onPress={onPress}>
       <Image source={{ uri: listing.images[0]?.uri }} style={styles.thumb} contentFit="cover" transition={motion.image} />
       <View style={{ flex: 1 }}>
         <Text style={styles.listingTitle} numberOfLines={1}>{listing.title}</Text>
