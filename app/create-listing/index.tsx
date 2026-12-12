@@ -23,9 +23,6 @@ import { PressableScale } from "../../components/ui/PressableScale";
 import { Reveal, nativeOnly } from "../../components/ui/Reveal";
 import { ZMark } from "../../components/brand/ZMark";
 import {
-  describeDetectedFeatures,
-  detectFeaturesFromPhotos,
-  type DetectedFeatures,
   type ListingDraftInput,
   type Positioning,
 } from "../../lib/ai/service";
@@ -34,15 +31,14 @@ import { lookupCoords } from "../../lib/geo/cities";
 import { geocode } from "../../lib/geo/geocode";
 import { invalidateRemoteListings } from "../../lib/search/service";
 import type { AiGeneratedContent, Listing } from "../../types";
-import { addStoredListing } from "../../lib/mock/storage";
 import { isSupabaseConfigured } from "../../lib/supabase/client";
-import { createListingInSupabase, uploadListingImages } from "../../lib/supabase/listings";
+import { createListingInSupabase, PhotoUploadError, uploadListingImages } from "../../lib/supabase/listings";
 import { useSession } from "../../lib/auth/session";
 import { useDiscovery } from "../../lib/store/discovery";
 import { useVoiceGuide } from "../../lib/voice/useVoiceGuide";
 import { tts } from "../../lib/voice/tts";
 import { MAX_ROOMS, asksRentKind, parseCount, positioningForPriceMode, priceModeOf, type PriceMode } from "../../lib/listings/wizardAnswers";
-import { spokenGoOn, spokenNumber, spokenSkip, spokenYesNo } from "../../lib/suza/spoken";
+import { spokenGoOn, spokenNumber, spokenYesNo } from "../../lib/suza/spoken";
 import { haptic } from "../../lib/ui/haptics";
 
 type WizardStep = "photos" | "address" | "price" | "chat" | "generating" | "review" | "preview" | "success";
@@ -50,13 +46,10 @@ type WizardStep = "photos" | "address" | "price" | "chat" | "generating" | "revi
 const propertyTypes = ["apartment", "villa", "townhouse", "studio", "loft", "house"] as const;
 
 const generationStages = [
-  "Analysing photos",
-  "Detecting features",
-  "Writing exposé",
-  "Creating FAQ",
-  "Preparing translations",
-  "Teaching Suzi this property",
-  "Preparing listing preview",
+  "Reading your answers",
+  "Writing the description",
+  "Creating the FAQ",
+  "Preparing your preview",
 ];
 
 interface ChatAnswers {
@@ -65,15 +58,28 @@ interface ChatAnswers {
   bathrooms?: number;
   sizeM2?: number;
   petsAllowed?: boolean;
-  garage?: boolean;
+  features?: string;
   positioning?: Positioning;
 }
+
+type Feature = "pool" | "seaView" | "terrace" | "garden" | "furnished" | "garage";
+
+const featureChoices: { key: Feature; label: string; spoken: RegExp }[] = [
+  { key: "pool", label: "Pool", spoken: /\bpool\b/i },
+  { key: "seaView", label: "Sea view", spoken: /\b(sea|ocean)\b/i },
+  { key: "terrace", label: "Terrace", spoken: /\b(terrace|balcony)\b/i },
+  { key: "garden", label: "Garden", spoken: /\bgarden\b/i },
+  { key: "furnished", label: "Furnished", spoken: /(?<!un)\bfurnished\b/i },
+  { key: "garage", label: "Parking", spoken: /\b(parking|garage)\b/i },
+];
 
 interface ChatQuestion {
   field: keyof ChatAnswers;
   ai: string;
   quickReplies?: { label: string; value: string | number | boolean }[];
   keyboardType?: "number-pad" | "default";
+  /** Several may apply: the answer is the chosen keys, comma separated. */
+  multi?: { key: Feature; label: string; spoken: RegExp }[];
   /** A room count: quick numbers plus a "+" that opens the number keypad. */
   count?: boolean;
 }
@@ -107,9 +113,9 @@ const questions: ChatQuestion[] = [
     quickReplies: [{ label: "Yes", value: true }, { label: "No", value: false }],
   },
   {
-    field: "garage",
-    ai: "Is parking included?",
-    quickReplies: [{ label: "Yes", value: true }, { label: "No", value: false }],
+    field: "features",
+    ai: "Which of these does it have? Pick all that apply.",
+    multi: featureChoices,
   },
   {
     field: "positioning",
@@ -142,7 +148,10 @@ export default function AiListingBuilder() {
   const [address, setAddress] = useState("");
   const [priceInput, setPriceInput] = useState("");
 
-  const [detected, setDetected] = useState<DetectedFeatures | null>(null);
+  const [picked, setPicked] = useState<Feature[]>([]);
+  const [depositInput, setDepositInput] = useState("");
+  const [utilitiesInput, setUtilitiesInput] = useState("");
+  const [country, setCountry] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<ChatAnswers>(presetPositioning ? { positioning: presetPositioning } : {});
@@ -161,7 +170,7 @@ export default function AiListingBuilder() {
   const [stageIndex, setStageIndex] = useState(0);
   const [publishedId, setPublishedId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [publishedToSupabase, setPublishedToSupabase] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const session = useSession();
   // Publishing needs an account (anonymous publishing is off). Without Supabase settings the app
   // stays a local demo and publishes to the phone.
@@ -189,15 +198,19 @@ export default function AiListingBuilder() {
   }
 
   function startChat() {
-    const detectedFeatures = detectFeaturesFromPhotos(address, images.length);
-    setDetected(detectedFeatures);
-    const intro = describeDetectedFeatures(detectedFeatures);
+    const intro = "A few quick questions, and I only write what you tell me.";
     introRef.current = intro;
     setMessages([{ id: "intro", from: "ai", text: intro }]);
     if (guided && useDiscovery.getState().voice.speak) void tts.prefetch(`${intro} ${questions[0].ai}`);
     setQuestionIndex(0);
     setStep("chat");
     setTimeout(() => askNext(0), 500);
+  }
+
+  function submitFeatures(keys: Feature[]) {
+    const labels = featureChoices.filter((f) => keys.includes(f.key)).map((f) => f.label);
+    setPicked([]);
+    answerCurrentQuestion(labels.length ? labels.join(", ") : "None of these", keys.join(","));
   }
 
   function askNext(index: number) {
@@ -209,7 +222,7 @@ export default function AiListingBuilder() {
     if (index >= questions.length) {
       setMessages((prev) => [
         ...prev,
-        { id: "done", from: "ai", text: "Done. I created a professional listing from your photos." },
+        { id: "done", from: "ai", text: "Thank you. I’ll write your listing from your answers." },
       ]);
       setTimeout(() => {
         setStageIndex(0);
@@ -266,37 +279,40 @@ export default function AiListingBuilder() {
   }
 
   function submitTextAnswer() {
-    if (!textAnswer.trim()) return;
-    answerCurrentQuestion(textAnswer.trim(), Number(textAnswer.trim()) || textAnswer.trim());
+    const n = Number(textAnswer.replace(/[^0-9]/g, ""));
+    if (!n) {
+      setCountError("Enter the size in square metres, like 85.");
+      return;
+    }
+    answerCurrentQuestion(String(n), n);
   }
 
   function draftInput(): ListingDraftInput {
     const positioning = answers.positioning ?? "rent_long";
     const intent: "rent_out" | "sell" = positioning === "sale" ? "sell" : "rent_out";
     const price = Number(priceInput) || 0;
+    const features = (answers.features ?? "").split(",");
+    const rentOnly = (text: string) => (intent === "rent_out" && Number(text) > 0 ? Number(text) : undefined);
     return {
       intent,
       positioning,
       propertyType: answers.propertyType ?? "apartment",
-      city: city || "Marbella",
-      addressArea: addressArea || "Centro",
-      bedrooms: answers.bedrooms ?? 2,
-      bathrooms: answers.bathrooms ?? 1,
-      sizeM2: answers.sizeM2 ?? 80,
-      pool: detected?.pool ?? false,
-      seaView: detected?.seaView ?? false,
-      terrace: detected?.terrace ?? false,
-      garden: detected?.garden ?? false,
-      garage: answers.garage ?? false,
+      city: city || address.trim(),
+      addressArea: addressArea || city || address.trim(),
+      bedrooms: answers.bedrooms ?? 0,
+      bathrooms: answers.bathrooms ?? 0,
+      sizeM2: answers.sizeM2 ?? 0,
+      pool: features.includes("pool"),
+      seaView: features.includes("seaView"),
+      terrace: features.includes("terrace"),
+      garden: features.includes("garden"),
+      furnished: features.includes("furnished"),
+      garage: features.includes("garage"),
       petsAllowed: answers.petsAllowed ?? false,
-      furnished: detected?.furnished ?? false,
-      style: detected?.style,
-      modernisationLevel: detected?.modernisationLevel,
-      kitchenStyle: detected?.kitchenStyle,
-      priceMonthly: intent === "rent_out" ? price : undefined,
-      priceSale: intent === "sell" ? price : undefined,
-      utilitiesMonthly: intent === "rent_out" ? Math.round(price * 0.12) : undefined,
-      deposit: intent === "rent_out" ? price : undefined,
+      priceMonthly: intent === "rent_out" && price > 0 ? price : undefined,
+      priceSale: intent === "sell" && price > 0 ? price : undefined,
+      utilitiesMonthly: rentOnly(utilitiesInput),
+      deposit: rentOnly(depositInput),
       photoCount: images.length,
     };
   }
@@ -340,7 +356,7 @@ export default function AiListingBuilder() {
       title: generated?.title ?? "New listing",
       description: generated?.long_description ?? "",
       city: input.city,
-      country: "Spain",
+      country: country ?? "Spain",
       address_area: input.addressArea,
       property_type: input.propertyType as Listing["property_type"],
       bedrooms: input.bedrooms,
@@ -351,7 +367,7 @@ export default function AiListingBuilder() {
       utilities_monthly: input.utilitiesMonthly,
       deposit: input.deposit,
       total_move_in_cost:
-        input.intent === "rent_out"
+        input.intent === "rent_out" && input.priceMonthly
           ? (input.priceMonthly ?? 0) + (input.utilitiesMonthly ?? 0) + (input.deposit ?? 0)
           : undefined,
       pets_allowed: input.petsAllowed,
@@ -380,6 +396,7 @@ export default function AiListingBuilder() {
       return;
     }
     setPublishing(true);
+    setPublishError(null);
     try {
       await publishNow();
     } finally {
@@ -388,38 +405,35 @@ export default function AiListingBuilder() {
   }
 
   async function publishNow() {
-    if (session.status === "signedIn") {
-      const ownerId = session.userId;
-      try {
-        const tempId = newId();
-        const uploadedUrls = await uploadListingImages(ownerId, tempId, images);
-        const draftListing = buildListing(tempId, ownerId, uploadedUrls);
-        const supabaseId = await createListingInSupabase(draftListing, ownerId);
-        if (supabaseId) {
-          invalidateRemoteListings();
-          setPublishedId(supabaseId);
-          setPublishedToSupabase(true);
-          setStep("success");
-          return;
-        }
-      } catch {
-        // A failed upload or insert falls through to saving on the phone below.
-      }
+    if (session.status !== "signedIn") {
+      setPublishError("Publishing isn’t available right now. Please try again later.");
+      return;
     }
-
-    // Falls back to the phone when Supabase isn't configured, or when the Supabase write fails.
-    const id = newId("local-");
-    const listing = buildListing(id, "me", images);
-    await addStoredListing(listing);
-    invalidateRemoteListings();
-    setPublishedId(id);
-    setStep("success");
+    const ownerId = session.userId;
+    let problem = "Your listing wasn’t published. Check your connection and wording, then try again.";
+    try {
+      const tempId = newId();
+      const uploadedUrls = await uploadListingImages(ownerId, tempId, images);
+      const supabaseId = await createListingInSupabase(buildListing(tempId, ownerId, uploadedUrls), ownerId);
+      if (supabaseId) {
+        invalidateRemoteListings();
+        setPublishedId(supabaseId);
+        setStep("success");
+        return;
+      }
+    } catch (e) {
+      if (e instanceof PhotoUploadError) problem = e.message;
+    }
+    // Never "published" when it isn't: the listing stays here to try again.
+    setPublishError(problem);
   }
 
   /** Move on from the address step, resolving the typed (or spoken) area to real coordinates in the background. */
   function submitAddress(value: string) {
     setStep("price");
     geocode(value).then((t) => {
+      // The geocoder's labels end with the country.
+      setCountry(t?.source === "photon" ? (t.label.split(", ").pop() ?? null) : null);
       if (t) setGeo({ lat: t.point.lat, lng: t.point.lng, approximate: t.source === "local" });
       else {
         const parts = splitAddress(value);
@@ -470,15 +484,9 @@ export default function AiListingBuilder() {
       if (saysSale) setPriceMode("sale");
       else if (saysRent) setPriceMode("rent");
       const sale = saysSale ? true : saysRent ? false : isSale;
-      if (spokenSkip(h)) {
-        setPriceInput("");
-        guide.say("No problem, you can add a price later.");
-        startChat();
-        return;
-      }
       const n = spokenNumber(h);
       if (n === null || n <= 0) {
-        guide.say("Sorry, what price would you like? Or say skip.", (x) => handlers.current.price(x));
+        guide.say("Sorry, what price would you like?", (x) => handlers.current.price(x));
         return;
       }
       setPriceInput(String(Math.round(n)));
@@ -493,6 +501,11 @@ export default function AiListingBuilder() {
         if (/\b(sale|sell)/i.test(h)) answered = { label: "Sale", value: "sale" };
         else if (/\b(holiday|short|vacation)/i.test(h)) answered = { label: "Holiday stay", value: "rent_holiday" };
         else if (/\b(long|rental|rent)/i.test(h)) answered = { label: "Long-term rental", value: "rent_long" };
+      } else if (q.multi) {
+        const hits = q.multi.filter((o) => o.spoken.test(h));
+        if (hits.length || /\b(none|nothing|no)\b/i.test(h)) {
+          answered = { label: hits.map((o) => o.label).join(", ") || "None of these", value: hits.map((o) => o.key).join(",") };
+        }
       } else if (q.quickReplies?.every((r) => typeof r.value === "boolean")) {
         const yes = spokenYesNo(h);
         if (yes !== null) answered = { label: yes ? "Yes" : "No", value: yes };
@@ -548,10 +561,10 @@ export default function AiListingBuilder() {
       case "price":
         guide.say(
           isSale
-            ? "What price are you asking? You can also say skip and set it later."
+            ? "What price are you asking?"
             : answers.positioning || presetPositioning
-              ? "What monthly rent would you like? You can also say skip and set it later."
-              : "Is it for rent or for sale, and at what price? You can also say skip and set it later.",
+              ? "What monthly rent would you like?"
+              : "Is it for rent or for sale, and at what price?",
           (h) => handlers.current.price(h)
         );
         break;
@@ -609,7 +622,7 @@ export default function AiListingBuilder() {
       disabled: !address.trim(),
       onPress: () => submitAddress(address),
     },
-    price: { label: "Let Suzi take over", onPress: startChat },
+    price: { label: "Next", disabled: !(Number(priceInput) > 0), onPress: startChat },
     review: { label: "Next", onPress: () => setStep("preview") },
     preview: { label: "Publish listing", onPress: publish },
   };
@@ -641,7 +654,7 @@ export default function AiListingBuilder() {
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.stepTitle}>Add some photos of your place</Text>
-          <Text style={styles.stepBody}>Suzi works best with 5–15 clear photos of the interior, exterior and key rooms. You can add more later.</Text>
+          <Text style={styles.stepBody}>Suzi works best with 5–15 clear photos of the interior, exterior and key rooms. When you publish, OpenAI checks them for content that isn’t allowed.</Text>
 
           {images.length === 0 ? (
             <PressableScale pressedScale={0.98} haptics accessibilityRole="button" style={styles.uploadDropzone} onPress={pickImages}>
@@ -674,7 +687,7 @@ export default function AiListingBuilder() {
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
           <Text style={styles.stepTitle}>Where’s your place located?</Text>
-          <Text style={styles.stepBody}>Just the area or city — Suzi will handle the rest. The exact address is only shared after a viewing is confirmed.</Text>
+          <Text style={styles.stepBody}>Just the area and city. This is shown publicly, so leave out your street and house number.</Text>
           <TextField
             label="Area, City"
             value={address}
@@ -694,7 +707,7 @@ export default function AiListingBuilder() {
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
           <Text style={styles.stepTitle}>Now, set your price</Text>
-          <Text style={styles.stepBody}>You can leave this blank and set it later — Suzi will still write the full listing.</Text>
+          <Text style={styles.stepBody}>This is what people see in search. You can change it at any time.</Text>
           <View style={styles.modeSwitch} accessibilityRole="radiogroup">
             {(["rent", "sale"] as const).map((m) => (
               <PressableScale
@@ -726,8 +739,14 @@ export default function AiListingBuilder() {
             {priceMode === "rent" ? <Text style={styles.priceUnit}>/ month</Text> : null}
           </View>
           <Text style={styles.priceHint}>
-            {priceMode === "rent" ? "The monthly rent. Suzi adds utilities and deposit estimates for you." : "The full asking price."}
+            {priceMode === "rent" ? "The monthly rent." : "The full asking price."}
           </Text>
+          {priceMode === "rent" ? (
+            <View style={{ marginTop: spacing.lg }}>
+              <TextField label="Deposit (€), optional" value={depositInput} onChangeText={(v) => setDepositInput(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
+              <TextField label="Utilities per month (€), optional" value={utilitiesInput} onChangeText={(v) => setUtilitiesInput(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
+            </View>
+          ) : null}
         </ScrollView>
         </StepFrame>
       )}
@@ -784,6 +803,31 @@ export default function AiListingBuilder() {
                     </PressableScale>
                   </View>
                   {countError ? <Text style={styles.countError}>{countError}</Text> : null}
+                </View>
+              ) : currentQuestion.multi ? (
+                <View>
+                  <View style={styles.chipRow}>
+                    {currentQuestion.multi.map((option) => {
+                      const on = picked.includes(option.key);
+                      return (
+                        <PressableScale
+                          key={option.key}
+                          pressedScale={0.95}
+                          accessibilityRole="checkbox"
+                          accessibilityLabel={option.label}
+                          accessibilityState={{ checked: on }}
+                          style={[styles.replyChip, on && styles.replyChipOn]}
+                          onPress={() => {
+                            haptic.select();
+                            setPicked((all) => (on ? all.filter((k) => k !== option.key) : [...all, option.key]));
+                          }}
+                        >
+                          <Text style={[styles.replyChipText, on && styles.replyChipTextOn]}>{option.label}</Text>
+                        </PressableScale>
+                      );
+                    })}
+                  </View>
+                  <Button label={picked.length ? "Done" : "None of these"} variant="dark" onPress={() => submitFeatures(picked)} />
                 </View>
               ) : currentQuestion.quickReplies ? (
                 <View style={styles.chipRow}>
@@ -890,16 +934,19 @@ export default function AiListingBuilder() {
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>Lifestyle & location</Text>
-          <Text style={styles.paragraph}>{generated.lifestyle_paragraph}</Text>
-          <Text style={[styles.paragraph, { marginTop: spacing.sm }]}>{generated.location_paragraph}</Text>
+          <Text style={styles.reviewSection}>{generated.lifestyle_paragraph ? "Lifestyle & location" : "Location"}</Text>
+          {generated.lifestyle_paragraph ? <Text style={[styles.paragraph, { marginBottom: spacing.sm }]}>{generated.lifestyle_paragraph}</Text> : null}
+          <Text style={styles.paragraph}>{generated.location_paragraph}</Text>
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>Ideal tenant or buyer</Text>
-          <Text style={styles.paragraph}>{generated.ideal_profile}</Text>
-
-          <Divider gap={spacing.md} />
+          {generated.ideal_profile ? (
+            <>
+              <Text style={styles.reviewSection}>Ideal tenant or buyer</Text>
+              <Text style={styles.paragraph}>{generated.ideal_profile}</Text>
+              <Divider gap={spacing.md} />
+            </>
+          ) : null}
 
           <Text style={styles.reviewSection}>Price explanation</Text>
           <Text style={styles.paragraph}>{generated.price_explanation}</Text>
@@ -924,14 +971,6 @@ export default function AiListingBuilder() {
             </View>
           ))}
 
-          <Divider gap={spacing.md} />
-
-          <Text style={styles.reviewSection}>Translations</Text>
-          <View style={styles.chipRow}>
-            {Object.keys(generated.translations).map((lang) => (
-              <Badge key={lang} label={lang.toUpperCase()} tone="outline" style={{ marginRight: spacing.sm, marginBottom: spacing.sm }} />
-            ))}
-          </View>
         </ScrollView>
         </StepFrame>
       )}
@@ -951,7 +990,7 @@ export default function AiListingBuilder() {
                   <Text style={styles.previewRatingText}>New</Text>
                 </View>
               </View>
-              <Text style={styles.previewMeta}>{addressArea || "Centro"}, {city || "Marbella"}</Text>
+              <Text style={styles.previewMeta}>{addressArea}, {city}</Text>
               <Text style={styles.previewMeta} numberOfLines={2}>{generated.short_summary}</Text>
               <Text style={styles.previewPrice}>
                 <Text style={styles.previewPriceAmount}>{formattedPrice}</Text>
@@ -971,7 +1010,7 @@ export default function AiListingBuilder() {
           </Animated.View>
           <Text style={styles.centeredTitle}>Your listing is live</Text>
           <Text style={styles.centeredBody}>
-            {publishedToSupabase ? "Saved to Supabase." : "Saved locally on this device (mock storage)."}
+            People searching on Zouza can find it now.
           </Text>
           <Button label="View listing" style={{ marginTop: spacing.xl, alignSelf: "stretch" }} onPress={() => publishedId && router.replace(`/listing/${publishedId}`)} />
           <Button label="See it on the map" variant="outline" style={{ marginTop: spacing.sm, alignSelf: "stretch" }} onPress={() => router.replace("/(tabs)")} />
@@ -992,6 +1031,7 @@ export default function AiListingBuilder() {
       {showFooter && step === "preview" && needsAccount ? (
         <Text style={styles.gateNote}>Log in or create an account to publish. Your listing stays here.</Text>
       ) : null}
+      {showFooter && step === "preview" && publishError ? <Text style={styles.gateNote}>{publishError}</Text> : null}
       {showFooter ? (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
           <Button label="Back" variant="link" onPress={() => (step === "photos" ? router.back() : goBack())} />
@@ -1092,6 +1132,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, borderRadius: radius.pill,
     paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, marginRight: spacing.sm, marginBottom: spacing.sm,
   },
+  replyChipOn: { backgroundColor: colors.text, borderColor: colors.text },
+  replyChipTextOn: { color: colors.white },
   replyChipText: { ...typography.smallMedium, color: colors.text },
   inputRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   chatInput: {

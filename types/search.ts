@@ -17,7 +17,7 @@ export interface GeoBounds {
   west: number;
 }
 
-/** Where a geographic answer came from, so the UI never presents demo data as real. */
+/** Where a geographic answer came from, so the UI can say when it is only approximate. */
 export type GeoSource = "photon" | "local" | "device" | "user";
 
 export interface SearchTarget {
@@ -91,8 +91,6 @@ export type Distances = Partial<Record<ProximityKind, number | null>>;
 export interface ScoredListing {
   listing: Listing;
   distances: Distances;
-  /** True when the listing comes from the demo catalogue rather than a published record. */
-  demo: boolean;
 }
 
 export interface SearchResult {
@@ -101,8 +99,6 @@ export interface SearchResult {
   matchedBeforeDistance: number;
   /** Listings that matched everything else but whose distance could not be determined. */
   unknownDistance: number;
-  /** True when any item is a demo listing. */
-  includesDemo: boolean;
   /**
    * Set when nothing matched inside the named destination and the search was
    * widened to this radius (km) around it instead — the UI says so.

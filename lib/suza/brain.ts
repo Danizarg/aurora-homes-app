@@ -1,4 +1,5 @@
 import type { Intent, SearchCriteria, SearchTarget } from "../../types/search";
+import { ensureAiConsent } from "../ai/consent";
 import type { SuzaAction, SuzaPlan } from "./actions";
 import { validateActions } from "./actions";
 import { parseUtterance, type ParsedUtterance } from "./parse";
@@ -13,7 +14,7 @@ import { suzaEndpointReady, suzaUrl } from "./api";
  * Two planners share one contract:
  *  - local: the deterministic parser + question policy below, always
  *    available, no keys.
- *  - remote: POST /api/suza/plan (an Expo API route in this repo; the server holds the model key),
+ *  - remote: POST zouza.ai/api/suza/plan (the server holds the model key),
  *    returning the same { reply, actions, question } shape. Its actions are
  *    validated before use, and any failure falls back to local.
  */
@@ -30,12 +31,12 @@ export interface BrainContext {
   resultIds: string[];
 }
 
-// The server planner (app/api/suza/plan+api.ts) is used whenever the server reports it is
+// The server planner (zouza.ai/api/suza/plan) is used whenever the server reports it is
 // configured; EXPO_PUBLIC_SUZA_REMOTE_PLANNER=false forces the on-device parser.
 const REMOTE_DISABLED = process.env.EXPO_PUBLIC_SUZA_REMOTE_PLANNER === "false";
 
 export async function planTurn(message: string, ctx: BrainContext): Promise<SuzaPlan> {
-  if (!REMOTE_DISABLED && (await suzaEndpointReady("/api/suza/plan"))) {
+  if (!REMOTE_DISABLED && (await suzaEndpointReady("/api/suza/plan")) && (await ensureAiConsent())) {
     const remote = await planRemotely(message, ctx);
     if (remote) return remote;
   }

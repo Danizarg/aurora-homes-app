@@ -102,6 +102,8 @@ export function fromListingRow(row: ListingRow): Listing {
     verified_property: row.verified_property,
     last_verified_at: row.last_verified_at ?? undefined,
     status: row.status as Listing["status"],
+    rating: row.rating ?? undefined,
+    review_count: row.review_count ?? 0,
     images: [...(row.listing_images ?? [])]
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((img) => ({ id: img.id, listing_id: row.id, uri: img.url, position: img.sort_order })),

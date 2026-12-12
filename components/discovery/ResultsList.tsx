@@ -33,7 +33,6 @@ export function ResultsList({ result, searching, savedIds, onToggleSave, onClear
           </Text>
           {result?.widenedKm && !searching ? <Text style={styles.note}>Nothing matched inside the destination itself — these are within {result.widenedKm} km of it, nearest first.</Text> : null}
           {unknown > 0 && !searching ? <Text style={styles.note}>{unknown} more couldn’t be measured for distance and were left out.</Text> : null}
-          {result?.includesDemo ? <Text style={styles.note}>Some of these are demo listings shown while the catalogue grows.</Text> : null}
         </View>
       }
       renderItem={({ item, index }) => (
@@ -49,7 +48,7 @@ export function ResultsList({ result, searching, savedIds, onToggleSave, onClear
             <SkeletonRow />
           </View>
         ) : (
-          <EmptyState title="No exact matches" subtitle="Try widening the area, loosening a filter, or ask Suza for something close." actionLabel="Clear filters" onAction={onClearFilters} />
+          <EmptyState title="No homes here yet" subtitle="Try another area or fewer filters, or list your own home." actionLabel="Clear filters" onAction={onClearFilters} />
         )
       }
     />

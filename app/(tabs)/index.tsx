@@ -16,7 +16,7 @@ import { SuzaSheet } from "../../components/suza/SuzaSheet";
 import { useDiscovery } from "../../lib/store/discovery";
 import { useSearchSync } from "../../lib/search/useSearch";
 import { useSuza } from "../../lib/suza/useSuza";
-import { getSavedListingIds, toggleSavedListing } from "../../lib/mock/storage";
+import { getSavedListingIds, toggleSavedListing } from "../../lib/storage/saved";
 
 /**
  * The home screen: a full-screen map of real listings (or the Airbnb-style

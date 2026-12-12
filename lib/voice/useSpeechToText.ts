@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ensureAiConsent } from "../ai/consent";
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import { suzaEndpointReady, suzaUrl } from "../suza/api";
 import type { ListenOptions, SpeechToText, SttStatus } from "./types";
 
 /**
  * Native speech-to-text in Expo Go: record with expo-audio, then send the
- * clip to the Zouza server (app/api/suza/transcribe+api.ts), which holds the
+ * clip to zouza.ai/api/suza/transcribe, which holds the
  * speech provider key; the app never does.
  *
  * `available` is decided by asking the server (GET → { ok }), so the mic is
@@ -35,7 +36,7 @@ export function useSpeechToText(): SpeechToText {
       if (!alive) return;
       setAvailable(ok);
       setStatus(ok ? "idle" : "unavailable");
-      setError(ok ? null : "Voice input isn't switched on for this server yet (it needs a transcription key). Typing works now.");
+      setError(ok ? null : "Voice input isn't available right now. Typing works.");
     });
     return () => {
       alive = false;
@@ -53,6 +54,11 @@ export function useSpeechToText(): SpeechToText {
       optionsRef.current = options;
       setError(null);
       setStatus("requesting");
+      if (!(await ensureAiConsent())) {
+        setError("Voice input is off because AI is switched off in Profile. Typing works.");
+        setStatus("error");
+        return;
+      }
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
         setError("Microphone access was declined. You can allow it in Settings, or keep typing.");
@@ -115,7 +121,6 @@ export function useSpeechToText(): SpeechToText {
         return "";
       }
       const url = suzaUrl("/api/suza/transcribe");
-      if (!url) throw new Error("no server");
       const form = new FormData();
       form.append("audio", { uri, name: "speech.m4a", type: "audio/m4a" } as unknown as Blob);
       form.append("language", "en");

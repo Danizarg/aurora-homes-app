@@ -21,7 +21,7 @@ import type { Intent, SearchTarget } from "../types/search";
 
 const MARBELLA = lookupCoords("", "Marbella")!;
 /** Where the globe goes for someone who skips the question instead of answering it. */
-const DEMO_TARGET: SearchTarget = { label: "Marbella", point: MARBELLA, bounds: boundsAround(MARBELLA, 6), kind: "city", source: "local" };
+const DEFAULT_TARGET: SearchTarget = { label: "Marbella", point: MARBELLA, bounds: boundsAround(MARBELLA, 6), kind: "city", source: "local" };
 
 const WHERE_QUESTION = "Hey, I'm Suza, your personal real estate assistant. Where in the world are you looking?";
 const intentQuestion = (place: string) =>
@@ -34,7 +34,7 @@ const choices: { intent: Intent; title: string; body: string; icon: keyof typeof
   { intent: "buy", title: "Buy a property", body: "Homes for sale, direct from owners", icon: "key-outline", say: "I want to buy a property" },
   { intent: "rent", title: "Rent a property", body: "Long-term and seasonal rentals", icon: "home-outline", say: "I want to rent a property" },
   { intent: "stay", title: "Find a short stay", body: "Weeks or months, furnished", icon: "bed-outline", say: "I'm looking for a short stay" },
-  { intent: "list", title: "Sell or rent out my property", body: "Suza writes the listing from your photos", icon: "camera-outline", say: "I want to list my own property" },
+  { intent: "list", title: "Sell or rent out my property", body: "Add photos, and Suza writes it with you", icon: "camera-outline", say: "I want to list my own property" },
 ];
 
 const listChoices = [
@@ -205,14 +205,14 @@ export default function IntroScreen() {
     if (greeted.current) return;
     greeted.current = true;
     suza.ask(
-      intentQuestion(place?.label ?? DEMO_TARGET.label),
+      intentQuestion(place?.label ?? DEFAULT_TARGET.label),
       choices.map((c) => ({ label: c.title, value: c.say })),
       (heard) => answers.current.intent(heard)
     );
   }, [place, suza]);
 
   function landOnMap(intent: Exclude<Intent, "list">) {
-    const target = place ?? DEMO_TARGET;
+    const target = place ?? DEFAULT_TARGET;
     setIntent(intent);
     setCriteria({ intent });
     setTarget(target);
@@ -293,13 +293,13 @@ export default function IntroScreen() {
     if (step === "earth" || step === "where" || step === "flying") {
       // No answer given, so the globe stops where it is and Marbella stands in.
       setSkipped(true);
-      setPlace((p) => p ?? DEMO_TARGET);
+      setPlace((p) => p ?? DEFAULT_TARGET);
       setPhase("done");
       showIntent();
       return;
     }
     // Skipping the question too: straight to the map, keeping whatever intent was chosen.
-    const target = place ?? DEMO_TARGET;
+    const target = place ?? DEFAULT_TARGET;
     setTarget(target);
     const chosen = useDiscovery.getState().intent;
     setCriteria({ intent: chosen && chosen !== "list" ? chosen : undefined });
@@ -417,12 +417,12 @@ export default function IntroScreen() {
           <View style={styles.greetingRow}>
             <View style={styles.orb}><ZMark size={18} color={colors.white} /></View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.greetingTitle}>{step === "listing" ? "Tell me about your place" : (place?.label ?? DEMO_TARGET.label)}</Text>
+              <Text style={styles.greetingTitle}>{step === "listing" ? "Tell me about your place" : (place?.label ?? DEFAULT_TARGET.label)}</Text>
               <Text style={styles.greetingBody}>
                 {step === "listing"
                   ? "Selling, or renting it out? Short-term, seasonal or long-term?"
                   : skipped
-                    ? "A demo destination for now — change it any time from the search bar. What brings you here?"
+                    ? "Starting in Marbella. Change it any time from the search bar. What brings you here?"
                     : "What brings you here?"}
               </Text>
             </View>

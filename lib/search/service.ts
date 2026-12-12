@@ -1,7 +1,5 @@
 import type { Listing, ListingMode } from "../../types";
 import type { Distances, ProximityKind, ScoredListing, SearchCriteria, SearchResult } from "../../types/search";
-import { mockListings } from "../mock/listings";
-import { getStoredListings } from "../mock/storage";
 import { isSupabaseConfigured } from "../supabase/client";
 import { fetchPublishedListings } from "../supabase/listings";
 import { coordsFor } from "../geo/cities";
@@ -14,9 +12,8 @@ import { priceNumber } from "../listings/presentation";
 
 /**
  * The one property search. Map mode, list mode and Suza all call this with
- * the same SearchCriteria, so they can never disagree. Sources: the demo
- * catalogue (flagged `demo`), listings published on this device, and
- * Supabase when configured. Attribute filters run locally; distance
+ * the same SearchCriteria, so they can never disagree. The only source is the
+ * published listings in the database. Attribute filters run locally; distance
  * constraints then run against real geographic lookups (see proximity.ts).
  */
 
@@ -29,29 +26,12 @@ const modesForIntent: Record<NonNullable<SearchCriteria["intent"]>, ListingMode[
 let remoteCache: { at: number; listings: Listing[] } | null = null;
 const REMOTE_TTL_MS = 60_000;
 
-async function allSources(): Promise<{ listing: Listing; demo: boolean }[]> {
-  const stored = await getStoredListings();
-  let remote: Listing[] = [];
-  if (isSupabaseConfigured) {
-    if (remoteCache && Date.now() - remoteCache.at < REMOTE_TTL_MS) remote = remoteCache.listings;
-    else {
-      remote = await fetchPublishedListings();
-      remoteCache = { at: Date.now(), listings: remote };
-    }
+async function allSources(): Promise<{ listing: Listing }[]> {
+  if (!isSupabaseConfigured) return [];
+  if (!remoteCache || Date.now() - remoteCache.at >= REMOTE_TTL_MS) {
+    remoteCache = { at: Date.now(), listings: await fetchPublishedListings() };
   }
-  const seen = new Set<string>();
-  const out: { listing: Listing; demo: boolean }[] = [];
-  for (const l of [...remote, ...stored]) {
-    if (seen.has(l.id)) continue;
-    seen.add(l.id);
-    out.push({ listing: l, demo: false });
-  }
-  for (const l of mockListings) {
-    if (seen.has(l.id)) continue;
-    seen.add(l.id);
-    out.push({ listing: l, demo: true });
-  }
-  return out;
+  return remoteCache.listings.map((listing) => ({ listing }));
 }
 
 export function invalidateRemoteListings() {
@@ -139,12 +119,12 @@ export async function searchListings(criteria: SearchCriteria, options: SearchOp
     matched = sources.filter(({ listing }) => matchesAttributes(listing, criteria) && boundsContain(around, coordsFor(listing)));
     if (matched.length > 0) widenedKm = WIDEN_KM;
   }
-  const base: ScoredListing[] = matched.map(({ listing, demo }) => ({ listing, demo, distances: {} }));
+  const base: ScoredListing[] = matched.map(({ listing }) => ({ listing, distances: {} }));
 
   const constraints = criteria.distance ?? [];
   if (constraints.length === 0) {
     const items = sortItems(base, criteria);
-    return { items, matchedBeforeDistance: items.length, unknownDistance: 0, includesDemo: items.some((i) => i.demo), widenedKm };
+    return { items, matchedBeforeDistance: items.length, unknownDistance: 0, widenedKm };
   }
 
   // Distance pass: real lookups, limited concurrency, cached per coordinate.
@@ -172,11 +152,10 @@ export async function searchListings(criteria: SearchCriteria, options: SearchOp
       items: sortItems([...kept], criteria),
       matchedBeforeDistance: base.length,
       unknownDistance: unknown,
-      includesDemo: kept.some((i) => i.demo),
     });
   });
   if (options.signal?.aborted) throw new DOMException("aborted", "AbortError");
 
   const items = sortItems(kept, criteria);
-  return { items, matchedBeforeDistance: base.length, unknownDistance: unknown, includesDemo: items.some((i) => i.demo), widenedKm };
+  return { items, matchedBeforeDistance: base.length, unknownDistance: unknown, widenedKm };
 }

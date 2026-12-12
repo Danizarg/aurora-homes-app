@@ -49,7 +49,7 @@ export const bookingCopy: Record<BookingKind, { title: string; cta: string; hint
 export function blockedDaysFrom(bookings: BookingRequest[], listingId: string): Set<string> {
   const days = new Set<string>();
   for (const b of bookings) {
-    if (b.listing_id !== listingId || b.status === "declined") continue;
+    if (b.listing_id !== listingId || b.status === "declined" || b.status === "cancelled") continue;
     if (b.kind !== "stay") {
       days.add(b.start_date);
       continue;

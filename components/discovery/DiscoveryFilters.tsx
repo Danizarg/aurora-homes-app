@@ -1,4 +1,4 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, shadow, spacing, typography } from "../../constants/theme";
@@ -122,14 +122,6 @@ export function DiscoveryFilters({ visible, onClose }: DiscoveryFiltersProps) {
 
           <Divider />
           <Text style={styles.sectionTitle}>Trust</Text>
-          <View style={styles.toggleRow}>
-            <View style={{ flex: 1, marginRight: spacing.md }}>
-              <Text style={styles.toggleTitle}>Verified homes only</Text>
-              <Text style={styles.toggleBody}>Properties checked against proof of ownership.</Text>
-            </View>
-            <Switch value={!!c.verifiedOnly} onValueChange={(v) => set({ verifiedOnly: v || undefined })} trackColor={{ true: colors.text, false: colors.border }} thumbColor={colors.white} />
-          </View>
-
           <Divider />
           <Text style={styles.sectionTitle}>Sort</Text>
           {([["recommended", "Recommended"], ["price_asc", "Price: low to high"], ["price_desc", "Price: high to low"]] as const).map(([key, label]) => (
