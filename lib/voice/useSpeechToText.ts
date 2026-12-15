@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ensureAiConsent } from "../ai/consent";
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import { File } from "expo-file-system";
+import { tts } from "./tts";
 import { suzaEndpointReady, suzaUrl } from "../suza/api";
 import type { ListenOptions, SpeechToText, SttStatus } from "./types";
 
@@ -17,6 +19,7 @@ const SPEECH_DB = -38; // louder than this counts as speech
 const SILENCE_MS = 1200;
 const NO_SPEECH_MS = 6000;
 const MAX_TURN_MS = 15000;
+const HEARD_NOTHING = "I didn't hear anything. Tap the mic and try again.";
 
 export function useSpeechToText(): SpeechToText {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
@@ -66,6 +69,8 @@ export function useSpeechToText(): SpeechToText {
         return;
       }
       try {
+        // Never record her own voice, and never let a line that is still loading cut the recording off.
+        await tts.stop();
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await recorder.prepareToRecordAsync();
         recorder.record();
@@ -77,10 +82,12 @@ export function useSpeechToText(): SpeechToText {
         const startedAt = Date.now();
         let spokeAt = 0;
         let lastLoud = 0;
+        let metered = false;
         clearPoll();
         poll.current = setInterval(() => {
           if (!listening.current) return clearPoll();
           const s = recorder.getStatus();
+          if (s.metering !== undefined) metered = true;
           const db = s.metering ?? -160;
           const now = Date.now();
           if (db > SPEECH_DB) {
@@ -89,12 +96,17 @@ export function useSpeechToText(): SpeechToText {
           }
           const tooLong = now - startedAt > MAX_TURN_MS;
           const silentAfterSpeech = spokeAt && now - lastLoud > SILENCE_MS;
-          const nobodySpoke = !spokeAt && now - startedAt > NO_SPEECH_MS;
+          // Without level readings silence can't be told from speech, so the clip is sent either way.
+          const nobodySpoke = metered && !spokeAt && now - startedAt > NO_SPEECH_MS;
           if (options.autoStop && (tooLong || silentAfterSpeech || nobodySpoke)) {
             clearPoll();
             if (nobodySpoke) {
               cancelled.current = true;
-              void stopRef.current().then(() => options.onResult?.(""));
+              void stopRef.current().then(() => {
+                setError(HEARD_NOTHING);
+                setStatus("error");
+                options.onResult?.("");
+              });
             } else {
               void stopRef.current().then((text) => options.onResult?.(text));
             }
@@ -122,7 +134,8 @@ export function useSpeechToText(): SpeechToText {
       }
       const url = suzaUrl("/api/suza/transcribe");
       const form = new FormData();
-      form.append("audio", { uri, name: "speech.m4a", type: "audio/m4a" } as unknown as Blob);
+      // A real file object: the app's fetch refuses React Native's old { uri, name, type } shape.
+      form.append("audio", new File(uri) as unknown as Blob);
       form.append("language", "en");
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 25_000);
@@ -130,12 +143,15 @@ export function useSpeechToText(): SpeechToText {
         const res = await fetch(url, { method: "POST", body: form, signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as { text?: string };
-        setStatus("idle");
-        return (json.text ?? "").trim();
+        const text = (json.text ?? "").trim();
+        if (!text) setError(HEARD_NOTHING);
+        setStatus(text ? "idle" : "error");
+        return text;
       } finally {
         clearTimeout(timer);
       }
-    } catch {
+    } catch (e) {
+      console.warn("[suza voice input] transcription failed", e);
       setError("I couldn't reach the transcription service. Please type your message instead.");
       setStatus("error");
       return "";

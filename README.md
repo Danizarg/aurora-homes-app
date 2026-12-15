@@ -66,12 +66,10 @@ Opening the app feels like exploring the planet with a personal agent:
 
 - **Earth intro** (`app/intro.tsx`, `components/globe/Globe.tsx`) — a real 3D
   globe rendered with raw WebGL through `expo-gl`: NASA's Blue Marble
-  (`assets/earth/earth-albedo-2048.jpg`) under a low sun, so the face you see
-  is mostly night, with NASA's city lights
-  (`assets/earth/earth-night-lights-4096.jpg`, twice the width of the albedo so
-  the cities stay separate as the camera comes down) burning on the dark side, a
-  thin blue limb of atmosphere and a field of stars. Both rasters are public
-  domain. The planet turns for a few seconds, Suza asks aloud where in the
+  (`assets/earth/earth-day-4096.jpg`) under NASA's cloud map
+  (`assets/earth/earth-clouds-2048.jpg`), shown as it looks at night: barely lit,
+  with NASA's city lights (`assets/earth/earth-night-lights-4096.jpg`) in gold, a
+  thin glow of atmosphere and a few faint stars. All three images are NASA's. The planet turns for a few seconds, Suza asks aloud where in the
   world you're looking, and only once you answer — typed, tapped, spoken, or
   *Use my location* — does it turn and dolly in to that place (geocoded
   through Photon, `lib/geo/geocode.ts`); the native map then continues the

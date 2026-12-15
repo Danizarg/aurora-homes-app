@@ -21,6 +21,8 @@ export interface SpeakOptions {
   onStart?: () => void;
   onDone?: () => void;
   onError?: () => void;
+  /** Who is speaking, so a screen that closes only silences its own line (see stopOwned). */
+  owner?: symbol;
 }
 
 /** Device-synthesis delivery (see the fallback below). */
@@ -34,7 +36,10 @@ let chosenVoice: string | undefined | null = null; // null = not looked up yet
 let speaking = false;
 let utterance = 0; // bumps on every speak/stop so stale callbacks can tell
 let player: AudioPlayer | null = null;
-let remoteBroken = false; // one failure in this run → device voice for the rest of it
+let remoteBrokenUntil = 0; // after a failure: the device voice for a little while, then hers again
+const RETRY_REMOTE_MS = 30_000;
+let currentOwner: symbol | undefined;
+let showPending: (() => void) | null = null; // onStart of a line that isn't audible yet
 
 async function pickVoice(): Promise<string | undefined> {
   if (chosenVoice !== null) return chosenVoice;
@@ -271,12 +276,24 @@ export const tts = {
     await this.stop();
     const id = ++utterance;
     speaking = true;
+    currentOwner = options.owner;
+    const { onStart } = options;
+    showPending = onStart ?? null;
+    options = {
+      ...options,
+      onStart: () => {
+        showPending = null;
+        onStart?.();
+      },
+    };
+    // Before either voice: without this the ringer switch silences the device voice.
+    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
 
-    if (!remoteBroken && (await suzaEndpointReady("/api/suza/speak")) && (await ensureAiConsent())) {
+    if (Date.now() >= remoteBrokenUntil && (await suzaEndpointReady("/api/suza/speak")) && (await ensureAiConsent())) {
       if (id !== utterance) return;
       const ok = await speakRemotely(trimmed, id, options);
       if (ok || id !== utterance) return;
-      remoteBroken = true; // fall through to the device voice, now and for the rest of this run
+      remoteBrokenUntil = Date.now() + RETRY_REMOTE_MS; // fall through to the device voice
     }
     if (id !== utterance) return;
     const voice = await pickVoice();
@@ -288,12 +305,20 @@ export const tts = {
     const was = speaking;
     speaking = false;
     releasePlayer();
+    // A line cut off before it was heard still shows its text.
+    const show = showPending;
+    showPending = null;
+    show?.();
     if (!was) return;
     try {
       await Speech.stop();
     } catch {
       // nothing to stop
     }
+  },
+  /** For screens that are closing: a newer screen may already be talking. */
+  async stopOwned(owner: symbol) {
+    if (currentOwner === owner) await this.stop();
   },
   isSpeaking() {
     return speaking;
@@ -305,7 +330,7 @@ export const tts = {
    */
   async prefetch(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || remoteBroken || Platform.OS === "web") return;
+    if (!trimmed || Date.now() < remoteBrokenUntil || Platform.OS === "web") return;
     try {
       // Fetching ahead never raises the question itself: it only runs once AI is already allowed.
       if (!(await hasAiConsent()) || !(await suzaEndpointReady("/api/suza/speak"))) return;

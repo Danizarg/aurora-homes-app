@@ -15,6 +15,7 @@ export function useVoiceGuide(enabled: boolean) {
   const stt = useSpeechToText();
   const sttRef = useRef(stt);
   const turn = useRef(0);
+  const owner = useRef(Symbol("guide"));
   const lastHandler = useRef<((heard: string) => void) | null>(null);
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function useVoiceGuide(enabled: boolean) {
       const then = () => {
         if (onAnswer) listen(id, onAnswer);
       };
-      if (useDiscovery.getState().voice.speak) void tts.speak(text, { onStart, onDone: then, onError: then });
+      if (useDiscovery.getState().voice.speak) void tts.speak(text, { owner: owner.current, onStart, onDone: then, onError: then });
       else {
         onStart?.();
         then();
@@ -64,7 +65,15 @@ export function useVoiceGuide(enabled: boolean) {
     sttRef.current.cancel();
   }, []);
 
-  useEffect(() => stop, [stop]);
+  // Closing the screen silences only this screen's line, not one the next screen has started.
+  useEffect(
+    () => () => {
+      turn.current++;
+      void tts.stopOwned(owner.current);
+      sttRef.current.cancel();
+    },
+    []
+  );
 
   return {
     say,

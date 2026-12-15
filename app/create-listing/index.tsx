@@ -233,7 +233,7 @@ export default function AiListingBuilder() {
     presentQuestion(index);
   }
 
-  // A question shows when Suzi starts saying it (at most 2.5 s late, so it never hangs), and the
+  // A question shows when Suzi starts saying it (at most 6 s late, so it never hangs), and the
   // next question's audio loads while this one is answered, so voice and text stay together.
   function presentQuestion(index: number) {
     const id = `q-${index}`;
@@ -252,7 +252,7 @@ export default function AiListingBuilder() {
       spoken = `${introRef.current} ${text}`;
     }
     guide.say(spoken, (h) => handlers.current.chat(index, h), show);
-    setTimeout(show, 2500);
+    setTimeout(show, 6000);
     const next = questions[index + 1];
     if (next && useDiscovery.getState().voice.speak) void tts.prefetch(next.ai);
   }

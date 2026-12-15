@@ -15,6 +15,8 @@ import { boundsAround } from "../lib/geo/bounds";
 import { useDiscovery } from "../lib/store/discovery";
 import { useSuza } from "../lib/suza/useSuza";
 import { useSpeechToText } from "../lib/voice/useSpeechToText";
+import { tts } from "../lib/voice/tts";
+import { ensureAiConsent } from "../lib/ai/consent";
 import { parseUtterance } from "../lib/suza/parse";
 import { haptic } from "../lib/ui/haptics";
 import type { Intent, SearchTarget } from "../types/search";
@@ -91,6 +93,8 @@ export default function IntroScreen() {
   const [whereError, setWhereError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  /** The first question's panel rises as her voice starts. */
+  const [whereShown, setWhereShown] = useState(false);
   const asked = useRef(false);
   const greeted = useRef(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -99,6 +103,13 @@ export default function IntroScreen() {
     AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion).catch(() => {});
   }, []);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  // Her first line is fetched while the planet turns, so she speaks as soon as the panel is due.
+  useEffect(() => {
+    void ensureAiConsent().then((allowed) => {
+      if (allowed) void tts.prefetch(WHERE_QUESTION);
+    });
+  }, []);
 
   // Beat one: the planet alone, long enough to read as a planet and not a loading screen.
   useEffect(() => {
@@ -112,7 +123,7 @@ export default function IntroScreen() {
     if (step !== "where" || asked.current) return;
     asked.current = true;
     clearConversation();
-    suza.greet(WHERE_QUESTION);
+    suza.greet(WHERE_QUESTION, undefined, () => setWhereShown(true));
   }, [step, suza, clearConversation]);
 
   // Real places for whatever is being typed, a beat after the typing stops.
@@ -142,6 +153,7 @@ export default function IntroScreen() {
       setStep("flying");
       pushMessage({ role: "user", text: spoken });
       useDiscovery.getState().markAsked("location");
+      void tts.prefetch(intentQuestion(target.label)); // ready by the time the flight lands
       setPhase("focus");
       timers.current.push(setTimeout(() => setPhase("zoom"), reducedMotion ? 200 : 1200));
     },
@@ -204,6 +216,7 @@ export default function IntroScreen() {
     setStep((s) => (s === "intent" || s === "listing" ? s : "intent"));
     if (greeted.current) return;
     greeted.current = true;
+    void tts.prefetch(LISTING_QUESTION);
     suza.ask(
       intentQuestion(place?.label ?? DEFAULT_TARGET.label),
       choices.map((c) => ({ label: c.title, value: c.say })),
@@ -322,7 +335,7 @@ export default function IntroScreen() {
 
   return (
     <View style={styles.screen}>
-      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} />
+      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} raised={(step === "where" && whereShown) || step === "intent" || step === "listing"} />
 
       {step === "flying" && place ? (
         <Animated.View entering={FadeIn.duration(500)} exiting={FadeOut.duration(300)} style={[styles.status, { bottom: insets.bottom + spacing.xl }]}>
@@ -334,7 +347,7 @@ export default function IntroScreen() {
         <Text style={styles.skipText}>{step === "intent" || step === "listing" ? "Skip" : "Skip intro"}</Text>
       </PressableScale>
 
-      {step === "where" ? (
+      {step === "where" && whereShown ? (
         <Animated.View entering={FadeInDown.springify().damping(14).stiffness(140)} style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={styles.greetingRow}>
             <View style={styles.orb}><ZMark size={18} color={colors.white} /></View>
@@ -407,6 +420,7 @@ export default function IntroScreen() {
                     : "Type a place or tap one. Spoken answers arrive with the Zouza transcription service."}
                 </Text>
               )}
+              {stt.status === "error" && stt.error ? <Text style={styles.error}>{stt.error}</Text> : null}
             </View>
           </KeyboardAvoidingView>
         </Animated.View>
@@ -475,6 +489,7 @@ export default function IntroScreen() {
             ) : (
               <Text style={styles.voiceHint}>{Platform.OS === "web" ? "Tap a choice, or use a browser with speech recognition to answer by voice." : "Tap a choice to continue. Voice answers arrive with the Zouza transcription service."}</Text>
             )}
+            {suza.error ? <Text style={styles.error}>{suza.error}</Text> : null}
           </View>
         </Animated.View>
       ) : null}

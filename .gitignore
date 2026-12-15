@@ -40,3 +40,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Private planning files, kept out of git and out of cloud builds
+docs/budget/

@@ -10,6 +10,9 @@ import { useSpeechToText } from "../voice/useSpeechToText";
 export type SuzaState = "idle" | "listening" | "thinking" | "speaking";
 type Option = { label: string; value: string };
 
+/** Her words are held until her voice starts, but never longer than this. */
+const SHOW_BY_MS = 6000;
+
 /**
  * The conversation loop: a message in (typed or spoken) → plan → execute
  * actions → reply (spoken when voice is on) → optional follow-up question.
@@ -34,6 +37,7 @@ export function useSuza() {
   /** Where a heard answer goes when someone other than the planner asked the question. */
   const pendingAnswer = useRef<((heard: string) => void) | null>(null);
 
+  const owner = useRef(Symbol("suza"));
   const speakEnabled = useDiscovery((s) => s.voice.speak);
 
   useEffect(() => {
@@ -48,7 +52,7 @@ export function useSuza() {
 
   useEffect(
     () => () => {
-      void tts.stop();
+      void tts.stopOwned(owner.current);
       sttRef.current.cancel();
     },
     []
@@ -59,24 +63,38 @@ export function useSuza() {
   const finishGuideRef = useRef<() => Promise<void>>(async () => {});
 
   /** Say a line; when she has finished speaking (or straight away when muted), run `after`. */
-  const say = useCallback((text: string, options?: Option[], after?: () => void) => {
-    const store = useDiscovery.getState();
-    store.pushMessage({ role: "suza", text, options });
-    if (store.voice.speak) {
-      setState("speaking");
-      void tts.speak(text, {
-        onDone: () => {
-          setState("idle");
-          after?.();
-        },
-        onError: () => {
-          setState("idle");
-          after?.();
-        },
-      });
-    } else {
+  const say = useCallback((text: string, options?: Option[], after?: () => void, onShown?: () => void) => {
+    let shown = false;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    // The words appear as she starts to say them, not while the audio is still loading.
+    const show = () => {
+      if (shown) return;
+      shown = true;
+      clearTimeout(fallback);
+      useDiscovery.getState().pushMessage({ role: "suza", text, options });
+      onShown?.();
+    };
+    if (!useDiscovery.getState().voice.speak) {
+      show();
       after?.();
+      return;
     }
+    setState("thinking");
+    fallback = setTimeout(show, SHOW_BY_MS);
+    const finish = () => {
+      show();
+      setState("idle");
+      after?.();
+    };
+    void tts.speak(text, {
+      owner: owner.current,
+      onStart: () => {
+        show();
+        setState("speaking");
+      },
+      onDone: finish,
+      onError: finish,
+    });
   }, []);
 
   /** Delivers a heard answer to whoever asked for it. */
@@ -231,11 +249,11 @@ export function useSuza() {
   }, [interrupt]);
 
   const greet = useCallback(
-    (text: string, options?: Option[]) => {
+    (text: string, options?: Option[], onShown?: () => void) => {
       const store = useDiscovery.getState();
       const last = store.messages[store.messages.length - 1];
-      if (last?.role === "suza" && last.text === text) return;
-      say(text, options);
+      if (last?.role === "suza" && last.text === text) return onShown?.();
+      say(text, options, undefined, onShown);
     },
     [say]
   );
