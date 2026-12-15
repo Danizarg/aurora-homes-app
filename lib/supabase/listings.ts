@@ -6,6 +6,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import { decode } from "base64-arraybuffer";
 import { supabase } from "./client";
 import { fromListingRow, toImageInserts, toListingInsert, type ListingRow } from "./listingRow";
+import { deleteStoredPhotos, storePhoto } from "./photos";
+import { zouzaPhotoUrls } from "./photoRules";
 import type { Listing } from "../../types";
 
 const BUCKET = "listing-images";
@@ -33,7 +35,11 @@ async function photoAllowed(url: string): Promise<boolean> {
 /** Thrown when a photo can't be stored, so a listing never goes live with pictures missing. */
 export class PhotoUploadError extends Error {}
 
-/** Uploads local photo URIs to Supabase Storage and returns their public URLs. */
+/**
+ * Uploads local photo URIs and returns their public URLs: through the Zouza website into Cloudflare R2,
+ * or, if that is unavailable, straight into Supabase Storage so a listing can still be published.
+ * Photos already shrunk on the phone (see shrinkPhoto) are what arrive here.
+ */
 export async function uploadListingImages(
   ownerId: string,
   listingId: string,
@@ -43,6 +49,16 @@ export async function uploadListingImages(
 
   const urls: string[] = [];
   for (let i = 0; i < localUris.length; i++) {
+    const stored = await storePhoto(localUris[i], listingId, i);
+    if (stored && "refused" in stored) {
+      await deleteStoredPhotos({ urls: zouzaPhotoUrls(urls) });
+      throw new PhotoUploadError(`Photo ${i + 1} isn't allowed on Zouza. Please go back and remove it.`);
+    }
+    if (stored) {
+      urls.push(stored.url);
+      continue;
+    }
+
     const path = `${ownerId}/${listingId}/${i}.jpg`;
     const base64 = await FileSystem.readAsStringAsync(localUris[i], { encoding: "base64" });
     const { error } = await supabase.storage.from(BUCKET).upload(path, decode(base64), {
@@ -128,6 +144,9 @@ export async function updateListing(id: string, edit: ListingEdit): Promise<stri
 /** Photos first: once the row is gone nothing points at them. */
 export async function deleteListing(listing: Listing): Promise<string | null> {
   if (!supabase) return OFFLINE;
+  if (!(await deleteStoredPhotos({ urls: zouzaPhotoUrls(listing.images.map((img) => img.uri)) }))) {
+    return "Couldn't delete the photos, so the listing was kept. Try again.";
+  }
   const paths = listing.images
     .map((img) => img.uri.split(`/${BUCKET}/`)[1])
     .filter((path): path is string => !!path)

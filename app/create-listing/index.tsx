@@ -33,6 +33,9 @@ import { invalidateRemoteListings } from "../../lib/search/service";
 import type { AiGeneratedContent, Listing } from "../../types";
 import { isSupabaseConfigured } from "../../lib/supabase/client";
 import { createListingInSupabase, PhotoUploadError, uploadListingImages } from "../../lib/supabase/listings";
+import { MAX_PHOTOS } from "../../lib/supabase/listingRow";
+import { deleteStoredPhotos, shrinkPhoto } from "../../lib/supabase/photos";
+import { zouzaPhotoUrls } from "../../lib/supabase/photoRules";
 import { useSession } from "../../lib/auth/session";
 import { useDiscovery } from "../../lib/store/discovery";
 import { useVoiceGuide } from "../../lib/voice/useVoiceGuide";
@@ -145,6 +148,7 @@ export default function AiListingBuilder() {
   const presetDuration = params.duration === "short" || params.duration === "seasonal" || params.duration === "long" ? params.duration : undefined;
   const [step, setStep] = useState<WizardStep>("photos");
   const [images, setImages] = useState<string[]>([]);
+  const [preparing, setPreparing] = useState(false);
   const [address, setAddress] = useState("");
   const [priceInput, setPriceInput] = useState("");
 
@@ -181,15 +185,25 @@ export default function AiListingBuilder() {
   const { city, addressArea } = splitAddress(address);
 
   async function pickImages() {
+    const room = MAX_PHOTOS - images.length;
+    if (room <= 0 || preparing) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsMultipleSelection: true,
-      quality: 0.7,
+      selectionLimit: room,
+      quality: 1,
     });
-    if (!result.canceled) {
-      setImages((prev) => [...prev, ...result.assets.map((a) => a.uri)]);
+    if (result.canceled) return;
+    // Shrunk right away: a camera original is 2-8 MB, a listing needs about 0.3 MB.
+    setPreparing(true);
+    try {
+      const shrunk: string[] = [];
+      for (const a of result.assets.slice(0, room)) shrunk.push(await shrinkPhoto(a.uri, a.width, a.height));
+      setImages((prev) => [...prev, ...shrunk].slice(0, MAX_PHOTOS));
+    } finally {
+      setPreparing(false);
     }
   }
 
@@ -421,6 +435,8 @@ export default function AiListingBuilder() {
         setStep("success");
         return;
       }
+      // Not saved: take the photos back rather than leave them stored for nothing.
+      void deleteStoredPhotos({ urls: zouzaPhotoUrls(uploadedUrls) });
     } catch (e) {
       if (e instanceof PhotoUploadError) problem = e.message;
     }
@@ -655,6 +671,7 @@ export default function AiListingBuilder() {
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.stepTitle}>Add some photos of your place</Text>
           <Text style={styles.stepBody}>Suzi works best with 5–15 clear photos of the interior, exterior and key rooms. When you publish, OpenAI checks them for content that isn’t allowed.</Text>
+          {preparing ? <Text style={styles.stepBody}>Getting your photos ready…</Text> : null}
 
           {images.length === 0 ? (
             <PressableScale pressedScale={0.98} haptics accessibilityRole="button" style={styles.uploadDropzone} onPress={pickImages}>
