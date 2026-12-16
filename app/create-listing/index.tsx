@@ -428,13 +428,14 @@ export default function AiListingBuilder() {
     try {
       const tempId = newId();
       const uploadedUrls = await uploadListingImages(ownerId, tempId, images);
-      const supabaseId = await createListingInSupabase(buildListing(tempId, ownerId, uploadedUrls), ownerId);
-      if (supabaseId) {
+      const saved = await createListingInSupabase(buildListing(tempId, ownerId, uploadedUrls), ownerId);
+      if ("id" in saved) {
         invalidateRemoteListings();
-        setPublishedId(supabaseId);
+        setPublishedId(saved.id);
         setStep("success");
         return;
       }
+      if (saved.problem) problem = saved.problem;
       // Not saved: take the photos back rather than leave them stored for nothing.
       void deleteStoredPhotos({ urls: zouzaPhotoUrls(uploadedUrls) });
     } catch (e) {

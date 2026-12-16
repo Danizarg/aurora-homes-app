@@ -8,6 +8,7 @@ import { supabase } from "./client";
 import { fromListingRow, toImageInserts, toListingInsert, type ListingRow } from "./listingRow";
 import { deleteStoredPhotos, storePhoto } from "./photos";
 import { zouzaPhotoUrls } from "./photoRules";
+import { refusalMessage } from "./writeErrors";
 import type { Listing } from "../../types";
 
 const BUCKET = "listing-images";
@@ -76,9 +77,15 @@ export async function uploadListingImages(
   return urls;
 }
 
-/** Inserts a listing (and its images) into Supabase. */
-export async function createListingInSupabase(listing: Listing, ownerId: string): Promise<string | null> {
-  if (!supabase) return null;
+/**
+ * Inserts a listing (and its images) into Supabase. When it isn't saved, `problem` says why
+ * if the person can do something about it, and is null otherwise.
+ */
+export async function createListingInSupabase(
+  listing: Listing,
+  ownerId: string
+): Promise<{ id: string } | { problem: string | null }> {
+  if (!supabase) return { problem: null };
 
   const { data, error } = await supabase
     .from("listings")
@@ -86,7 +93,7 @@ export async function createListingInSupabase(listing: Listing, ownerId: string)
     .select("id")
     .single();
 
-  if (error || !data) return null;
+  if (error || !data) return { problem: refusalMessage(error) };
 
   const listingId = data.id as string;
 
@@ -95,18 +102,18 @@ export async function createListingInSupabase(listing: Listing, ownerId: string)
     const { error: imagesError } = await supabase.from("listing_images").insert(images);
     if (imagesError) {
       await supabase.from("listings").delete().eq("id", listingId);
-      return null;
+      return { problem: refusalMessage(imagesError) };
     }
   }
 
-  return listingId;
+  return { id: listingId };
 }
 
 const OFFLINE = "That didn't save. Check your connection and try again.";
 
 function writeProblem(error: { message: string } | null) {
   if (!error) return null;
-  return error.message.includes("content_rejected") ? "Some of the wording isn't allowed. Please change it." : OFFLINE;
+  return refusalMessage(error) ?? OFFLINE;
 }
 
 export async function setListingStatus(id: string, status: "published" | "archived"): Promise<string | null> {
