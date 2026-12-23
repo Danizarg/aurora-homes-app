@@ -93,8 +93,9 @@ export default function IntroScreen() {
   const [whereError, setWhereError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  /** The first question's panel rises as her voice starts. */
+  /** Each question's panel rises as her voice starts, not before it. */
   const [whereShown, setWhereShown] = useState(false);
+  const [questionShown, setQuestionShown] = useState(false);
   const asked = useRef(false);
   const greeted = useRef(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -220,7 +221,7 @@ export default function IntroScreen() {
     suza.ask(
       intentQuestion(place?.label ?? DEFAULT_TARGET.label),
       choices.map((c) => ({ label: c.title, value: c.say })),
-      (heard) => answers.current.intent(heard)
+      () => setQuestionShown(true)
     );
   }, [place, suza]);
 
@@ -245,7 +246,7 @@ export default function IntroScreen() {
       const parsed = parseUtterance(heard);
       const intent = parsed.intent;
       if (!intent) {
-        suza.ask(NOT_CAUGHT_INTENT, choices.map((c) => ({ label: c.title, value: c.say })), (h) => answers.current.intent(h));
+        suza.ask(NOT_CAUGHT_INTENT, choices.map((c) => ({ label: c.title, value: c.say })));
         return;
       }
       const choice = choices.find((c) => c.intent === intent);
@@ -268,7 +269,7 @@ export default function IntroScreen() {
             ? "long"
             : undefined;
       if (!sell && !/\b(rent|let|lease)/i.test(heard) && !duration) {
-        suza.ask("Sorry, I missed that. Selling, or renting it out?", listChoices, (h) => answers.current.listing(h));
+        suza.ask("Sorry, I missed that. Selling, or renting it out?", listChoices);
         return;
       }
       void chooseListing(sell ? "sell" : `rent out ${duration ?? "long"}-term`);
@@ -280,8 +281,9 @@ export default function IntroScreen() {
     await suza.interrupt();
     if (c.intent === "list") {
       setIntent("list");
+      setQuestionShown(false);
       setStep("listing");
-      suza.ask(LISTING_QUESTION, listChoices, (heard) => answers.current.listing(heard));
+      suza.ask(LISTING_QUESTION, listChoices, () => setQuestionShown(true));
       return;
     }
     landOnMap(c.intent);
@@ -335,7 +337,7 @@ export default function IntroScreen() {
 
   return (
     <View style={styles.screen}>
-      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} raised={(step === "where" && whereShown) || step === "intent" || step === "listing"} />
+      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} raised={(step === "where" && whereShown) || ((step === "intent" || step === "listing") && questionShown)} />
 
       {step === "flying" && place ? (
         <Animated.View entering={FadeIn.duration(500)} exiting={FadeOut.duration(300)} style={[styles.status, { bottom: insets.bottom + spacing.xl }]}>
@@ -406,7 +408,7 @@ export default function IntroScreen() {
                   onPress={() =>
                     listening
                       ? void stt.stop().then((text) => void submitPlace(text))
-                      : void stt.start({ autoStop: true, onResult: (text) => void submitPlace(text) })
+                      : void stt.start({ onResult: (text) => void submitPlace(text) })
                   }
                   style={[styles.mic, listening && styles.micActive]}
                 >
@@ -426,7 +428,7 @@ export default function IntroScreen() {
         </Animated.View>
       ) : null}
 
-      {step === "intent" || step === "listing" ? (
+      {(step === "intent" || step === "listing") && questionShown ? (
         <Animated.View entering={FadeInDown.springify().damping(14).stiffness(140)} style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={styles.greetingRow}>
             <View style={styles.orb}><ZMark size={18} color={colors.white} /></View>

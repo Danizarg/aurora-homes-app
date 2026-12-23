@@ -2,11 +2,10 @@ export type SttStatus = "idle" | "requesting" | "listening" | "transcribing" | "
 
 export interface ListenOptions {
   /**
-   * Stop by itself once the person has spoken and then paused (hands-free),
-   * instead of waiting for a tap. `onResult` receives the final transcript
-   * ("" when nothing was heard).
+   * Listening is manual: it ends when the person taps again (stop()). This is
+   * called only when it ends some other way, such as the time limit on a mic
+   * that was left on, with the final transcript ("" when nothing was heard).
    */
-  autoStop?: boolean;
   onResult?: (text: string) => void;
 }
 

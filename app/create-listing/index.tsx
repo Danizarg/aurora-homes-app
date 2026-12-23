@@ -1039,9 +1039,9 @@ export default function AiListingBuilder() {
 
       {guide.canListen && (step === "photos" || step === "address" || step === "price" || step === "chat" || step === "review" || step === "preview") ? (
         <View style={styles.voiceRow} pointerEvents="box-none">
-          <PressableScale pressedScale={0.95} haptics accessibilityRole="button" onPress={guide.listening ? guide.stop : guide.listenAgain} style={[styles.voicePill, guide.listening && styles.voicePillActive]} hitSlop={8}>
-            <Ionicons name={guide.listening ? "radio-button-on" : "mic"} size={16} color={colors.white} />
-            <Text style={styles.voicePillText}>{guide.listening ? "Listening…" : "Answer by voice"}</Text>
+          <PressableScale pressedScale={0.95} haptics accessibilityRole="button" onPress={guide.listening ? () => void guide.finish() : guide.listenAgain} style={[styles.voicePill, guide.listening && styles.voicePillActive]} hitSlop={8}>
+            <Ionicons name={guide.listening ? "checkmark" : "mic"} size={16} color={colors.white} />
+            <Text style={styles.voicePillText}>{guide.listening ? "Done" : "Answer by voice"}</Text>
           </PressableScale>
         </View>
       ) : null}

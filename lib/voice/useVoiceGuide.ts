@@ -5,9 +5,11 @@ import { useSpeechToText } from "./useSpeechToText";
 
 /**
  * Suza talking someone through a screen: `say(line, onAnswer?)` speaks the
- * line and, when an answer handler is given, listens hands-free afterwards
- * and passes on what was heard. Each new `say` cancels the previous turn, so
- * stale answers never land on a later step. Inert when `enabled` is false.
+ * line and remembers who gets the answer. She never listens by herself: the
+ * person taps the mic (`listenAgain`) to start and taps again (`finish`) to
+ * send what they said to the step's handler. Each new `say` cancels the
+ * previous turn, so stale answers never land on a later step. Inert when
+ * `enabled` is false.
  * `onStart` fires when the line starts playing (at once when spoken replies are off), so a screen
  * can show its text in step with the voice.
  */
@@ -22,41 +24,40 @@ export function useVoiceGuide(enabled: boolean) {
     sttRef.current = stt;
   });
 
-  const listen = useCallback((id: number, onAnswer: (heard: string) => void) => {
-    if (id !== turn.current || !sttRef.current.available) return;
-    void sttRef.current.start({
-      autoStop: true,
-      onResult: (heard) => {
-        if (id === turn.current && heard) onAnswer(heard);
-      },
-    });
-  }, []);
-
   const say = useCallback(
     (text: string, onAnswer?: (heard: string) => void, onStart?: () => void) => {
       if (!enabled) return;
-      const id = ++turn.current;
+      ++turn.current;
       lastHandler.current = onAnswer ?? null;
       sttRef.current.cancel();
-      const then = () => {
-        if (onAnswer) listen(id, onAnswer);
-      };
-      if (useDiscovery.getState().voice.speak) void tts.speak(text, { owner: owner.current, onStart, onDone: then, onError: then });
-      else {
-        onStart?.();
-        then();
-      }
+      if (useDiscovery.getState().voice.speak) void tts.speak(text, { owner: owner.current, onStart });
+      else onStart?.();
     },
-    [enabled, listen]
+    [enabled]
   );
 
-  /** Listen again for the current step's answer without repeating the line. */
+  /** Start listening for the current step's answer, without repeating the line. */
   const listenAgain = useCallback(() => {
-    if (!enabled || !lastHandler.current) return;
+    const handler = lastHandler.current;
+    if (!enabled || !handler || !sttRef.current.available) return;
     void tts.stop();
     sttRef.current.cancel();
-    listen(++turn.current, lastHandler.current);
-  }, [enabled, listen]);
+    const id = ++turn.current;
+    void sttRef.current.start({
+      // Only used when the mic is left on and the time limit ends it.
+      onResult: (heard) => {
+        if (id === turn.current && heard) handler(heard);
+      },
+    });
+  }, [enabled]);
+
+  /** The second tap: stop listening and pass what was said to the step's handler. */
+  const finish = useCallback(async () => {
+    const id = turn.current;
+    const handler = lastHandler.current;
+    const heard = await sttRef.current.stop();
+    if (id === turn.current && heard && handler) handler(heard);
+  }, []);
 
   const stop = useCallback(() => {
     turn.current++;
@@ -78,6 +79,7 @@ export function useVoiceGuide(enabled: boolean) {
   return {
     say,
     listenAgain,
+    finish,
     stop,
     listening: stt.status === "listening",
     canListen: enabled && stt.available,
