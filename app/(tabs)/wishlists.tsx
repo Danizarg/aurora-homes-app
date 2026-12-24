@@ -7,14 +7,13 @@ import { colors, layout, motion, radius, spacing, typography } from "../../const
 import { EmptyState } from "../../components/ui/EmptyState";
 import { PressableScale } from "../../components/ui/PressableScale";
 import { Reveal } from "../../components/ui/Reveal";
-import { getSavedListingIds, getStoredListings } from "../../lib/mock/storage";
-import { getListingById } from "../../lib/mock/listings";
+import { getSavedListingIds } from "../../lib/storage/saved";
+import { findListings } from "../../lib/listings/lookup";
 import type { Listing } from "../../types";
 
 /** Airbnb Wishlists tab: large title, a grid of collage tiles, or the "Create your first wishlist" empty state. */
 export default function WishlistsScreen() {
   const [saved, setSaved] = useState<Listing[]>([]);
-  const [recent, setRecent] = useState<Listing[]>([]);
   // Nothing is drawn under the title until the first read is back. Otherwise
   // "Create your first wishlist" flashes up before the saved homes replace it.
   const [loaded, setLoaded] = useState(false);
@@ -23,10 +22,7 @@ export default function WishlistsScreen() {
     useCallback(() => {
       (async () => {
         try {
-          const [ids, stored] = await Promise.all([getSavedListingIds(), getStoredListings()]);
-          const resolved = ids.map((id) => getListingById(id) ?? stored.find((l) => l.id === id)).filter(Boolean) as Listing[];
-          setSaved(resolved);
-          setRecent(stored);
+          setSaved(await findListings(await getSavedListingIds()));
         } finally {
           setLoaded(true);
         }
@@ -34,7 +30,7 @@ export default function WishlistsScreen() {
     }, [])
   );
 
-  const empty = saved.length === 0 && recent.length === 0;
+  const empty = saved.length === 0;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -52,12 +48,7 @@ export default function WishlistsScreen() {
               />
             ) : (
               <View style={styles.grid}>
-                {saved.length > 0 ? (
-                  <WishlistTile title="Saved homes" count={saved.length} images={saved.map((l) => l.images[0]?.uri)} onPress={() => router.push("/wishlists/saved")} />
-                ) : null}
-                {recent.length > 0 ? (
-                  <WishlistTile title="My listings" count={recent.length} images={recent.map((l) => l.images[0]?.uri)} onPress={() => router.push("/owner-dashboard")} />
-                ) : null}
+                <WishlistTile title="Saved homes" count={saved.length} images={saved.map((l) => l.images[0]?.uri)} onPress={() => router.push("/wishlists/saved")} />
               </View>
             )}
           </Reveal>

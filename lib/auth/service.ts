@@ -6,6 +6,7 @@ import { supabase, isSupabaseConfigured } from "../supabase/client";
 import { createAuthApi, type AuthApi } from "./core";
 import { isIpHostUrl, type AuthUrlResult } from "./url";
 import { TERMS_VERSION } from "./terms";
+import { deleteStoredPhotos } from "../supabase/photos";
 
 export type { AuthResult, CompleteResult } from "./core";
 
@@ -38,6 +39,8 @@ export const completeFromUrl = async (r: AuthUrlResult) => (api ? api.completeFr
  */
 export async function deleteAccount(): Promise<{ ok: boolean }> {
   if (!supabase) return { ok: false };
+  // Photos in our own storage first, while the session can still prove who is asking.
+  if (!(await deleteStoredPhotos({ all: true }))) return { ok: false };
   const { error } = await supabase.functions.invoke("delete-account", { method: "POST" });
   if (error) return { ok: false };
   await signOut();

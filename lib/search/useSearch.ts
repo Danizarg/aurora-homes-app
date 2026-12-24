@@ -34,7 +34,7 @@ export function useSearchSync(debounceMs = 250) {
         })
         .catch((e: unknown) => {
           if ((e as { name?: string })?.name === "AbortError") return;
-          if (mySeq === seq.current) setResult({ items: [], matchedBeforeDistance: 0, unknownDistance: 0, includesDemo: false }, false);
+          if (mySeq === seq.current) setResult({ items: [], matchedBeforeDistance: 0, unknownDistance: 0 }, false);
         });
     }, debounceMs);
 

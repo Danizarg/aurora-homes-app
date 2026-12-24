@@ -6,7 +6,6 @@ import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 import { colors, motion, radius, shadow, spacing, typography } from "../../constants/theme";
 import { PressableScale } from "../ui/PressableScale";
 import { HeartButton } from "../listings/ListingCard";
-import { Badge } from "../ui/Badge";
 import { formatDistance } from "../../lib/geo/distance";
 import { headlineFor, priceParts, specsLine } from "../../lib/listings/presentation";
 import type { ScoredListing } from "../../types/search";
@@ -25,7 +24,7 @@ const distanceLabel: Record<string, string> = {
 
 /** The card that slides up when a pin is tapped: photo, price, essentials, real distances, and a way into the full listing. */
 export function ListingPreviewCard({ item, saved, onToggleSave, onClose }: ListingPreviewCardProps) {
-  const { listing, distances, demo } = item;
+  const { listing, distances } = item;
   const { amount, unit } = priceParts(listing);
   const distanceBits = Object.entries(distances)
     .filter(([, km]) => typeof km === "number")
@@ -38,7 +37,6 @@ export function ListingPreviewCard({ item, saved, onToggleSave, onClose }: Listi
         <View style={styles.body}>
           <View style={styles.row}>
             <Text style={styles.title} numberOfLines={1}>{headlineFor(listing)}</Text>
-            {demo ? <Badge label="Demo" tone="muted" /> : null}
           </View>
           <Text style={styles.meta} numberOfLines={1}>{listing.title}</Text>
           <Text style={styles.meta} numberOfLines={1}>{specsLine(listing)}</Text>

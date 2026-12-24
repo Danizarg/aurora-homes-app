@@ -1,30 +1,20 @@
 import type { Listing } from "../../types";
 
-/** Deterministic pseudo-random in [0, 1) from a string — keeps mock ratings stable between renders. */
-function hash01(input: string) {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
-}
-
-export function ratingFor(listing: Listing) {
-  const base = 4.6 + hash01(listing.id) * 0.39; // 4.60 – 4.99
-  return Math.round(base * 100) / 100;
+// A home shows only what people actually said about it; with no reviews it is "New".
+export function ratingFor(listing: Listing): number | null {
+  return listing.review_count ? (listing.rating ?? null) : null;
 }
 
 export function reviewCountFor(listing: Listing) {
-  return 8 + Math.floor(hash01(listing.id + "reviews") * 180);
+  return listing.review_count ?? 0;
 }
 
 export function isGuestFavourite(listing: Listing) {
-  return listing.verified_property && ratingFor(listing) >= 4.85;
+  return listing.verified_property && reviewCountFor(listing) >= 3 && (ratingFor(listing) ?? 0) >= 4.85;
 }
 
 export function formatRating(listing: Listing) {
-  return ratingFor(listing).toFixed(2);
+  return ratingFor(listing)?.toFixed(2) ?? "New";
 }
 
 export const propertyTypeLabel: Record<Listing["property_type"], string> = {

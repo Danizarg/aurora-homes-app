@@ -23,7 +23,8 @@ type ServerOnly =
 export type ListingInsert = Omit<Tables["listings"]["Insert"], ServerOnly>;
 export type ListingRow = Row & { listing_images: Pick<ImageRow, "id" | "url" | "sort_order">[] | null };
 
-const MAX_PHOTOS = 15;
+/** The database refuses a 16th photo (trigger listing_images_cap), so the app never offers more. */
+export const MAX_PHOTOS = 15;
 
 const TERM = { short: "short_term", seasonal: "medium_term", long: "long_term" } as const;
 const DURATION: Record<string, Listing["rental_duration"]> = {
@@ -102,6 +103,8 @@ export function fromListingRow(row: ListingRow): Listing {
     verified_property: row.verified_property,
     last_verified_at: row.last_verified_at ?? undefined,
     status: row.status as Listing["status"],
+    rating: row.rating ?? undefined,
+    review_count: row.review_count ?? 0,
     images: [...(row.listing_images ?? [])]
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((img) => ({ id: img.id, listing_id: row.id, uri: img.url, position: img.sort_order })),

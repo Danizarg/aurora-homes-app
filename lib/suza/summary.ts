@@ -10,7 +10,7 @@ function spokenPrice(l: Listing): string | null {
 /**
  * What Suza says when a guided search is finished: how many homes, where,
  * the nearest one, and any caveat the list itself shows (widened area,
- * demo listings). Plain sentences, because it is spoken aloud.
+ * Plain sentences, because it is spoken aloud.
  */
 export function describeResults(result: SearchResult | null, placeLabel: string | undefined): { text: string; empty: boolean } {
   const where = placeLabel ? ` around ${placeLabel.split(",")[0]}` : "";
@@ -33,7 +33,6 @@ export function describeResults(result: SearchResult | null, placeLabel: string 
     );
   }
   parts.push(`${n === 1 ? "It's" : "The first is"} ${first.title}${price ? `, ${price}` : ""}.`);
-  if (result?.includesDemo) parts.push(n === 1 ? "It's a demo listing while the catalogue grows." : "Some of these are demo listings while the catalogue grows.");
   parts.push("Tap any home to see it, or just tell me what to change.");
   return { text: parts.join(" "), empty: false };
 }

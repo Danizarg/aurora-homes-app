@@ -4,14 +4,12 @@ export default function TermsScreen() {
   return (
     <LegalScreenLayout
       title="Terms of Service"
+      url="https://www.zouza.ai/legal/terms"
       paragraphs={[
-        "Zouza is an independent concept and is not affiliated with Airbnb, Idealista, ThinkSpain, Zillow, Booking, or any other rental or property platform.",
-        "Zouza provides listings, search, messaging, verification options, appointment requests, reviews, a contract template area, and AI-generated marketing content (exposés, FAQs, translations, and a per-listing AI assistant).",
-        "Zouza does not provide payment processing, rent collection, escrow, deposit management, rent guarantees, legal advice, or tax advice in the MVP.",
-        "All agreements, viewings, and transactions are conducted directly between property owners and prospective tenants or buyers. Zouza acts solely as an intermediary marketplace.",
-        "AI-generated content (exposés, FAQs, translations, and property assistant answers) is provided for convenience and may contain errors. Owners are responsible for reviewing and confirming the accuracy of their listing before publishing.",
-        "By using Zouza, you agree to provide accurate information and to use the platform in good faith. Fake or misleading listings may be removed at any time.",
-        "These terms are a placeholder for demonstration purposes and will be replaced with a full legal agreement before public launch.",
+        "Zouza is a marketplace for homes. Agreements, viewings and payments happen directly between owners and tenants or buyers; Zouza is not a party to them.",
+        "You must be 18 or older. Only list a home you own or are allowed to rent out or sell, with photos and text you have the right to use.",
+        "There is no tolerance for objectionable content or abusive users. You can report any listing or person and block anyone. We review reports within 24 hours and remove content or ban accounts that break the terms.",
+        "Suzi is an AI. What it writes can be wrong, so check important facts with the owner.",
       ]}
     />
   );

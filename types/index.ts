@@ -66,6 +66,9 @@ export interface Listing {
   /** Rental category chosen by the owner. */
   rental_duration?: "short" | "seasonal" | "long";
   status: ListingStatus;
+  /** Real review figures from the database; absent until someone has reviewed the home. */
+  rating?: number;
+  review_count?: number;
   images: ListingImage[];
   faq: FaqItem[];
   created_at: string;
@@ -89,6 +92,8 @@ export interface Conversation {
   qualified_lead: boolean;
   /** The booking request this conversation started from, if any. */
   booking_id?: string;
+  /** The other person in the thread, for reporting and blocking. */
+  other_user_id: string;
 }
 
 export interface Message {
@@ -100,7 +105,7 @@ export interface Message {
 }
 
 export type BookingKind = "stay" | "move_in" | "viewing";
-export type BookingStatus = "pending" | "confirmed" | "declined";
+export type BookingStatus = "pending" | "confirmed" | "declined" | "cancelled";
 
 /** A stay, a move-in date or a viewing slot requested from a listing's calendar. */
 export interface BookingRequest {
@@ -114,6 +119,8 @@ export interface BookingRequest {
   end_date?: string;
   guests?: number;
   message?: string;
+  requester_id?: string;
+  requester_name?: string;
   status: BookingStatus;
   created_at: string;
 }
@@ -155,7 +162,6 @@ export interface AiGeneratedContent {
   price_explanation: string;
   faq: FaqItem[];
   agent_knowledge_base: string[];
-  translations: Record<string, string>;
 }
 
 export interface ContactSubmission {

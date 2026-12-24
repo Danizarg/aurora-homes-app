@@ -3,7 +3,6 @@ import { Platform, StyleSheet, View } from "react-native";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import { Asset } from "expo-asset";
 import { buildSphere, buildStars, rotationFor } from "../../lib/globe/geometry";
-import { earthFixedDirection, rotateDirection, subsolarPoint } from "../../lib/globe/sun";
 import { angleDelta, easeInOutCubic, easeOutCubic, lookAt, multiply, perspective, rotationX, rotationY, scale } from "../../lib/globe/math";
 import { globeFragment, globeVertex, haloFragment, haloVertex, starsFragment, starsVertex } from "../../lib/globe/shaders";
 
@@ -18,6 +17,8 @@ export interface GlobeProps {
   onReady?: () => void;
   /** Reduced motion: no spin, instant focus, short zoom. */
   reducedMotion?: boolean;
+  /** A panel covers the lower screen: glide the planet up into the clear part. */
+  raised?: boolean;
   style?: object;
 }
 
@@ -25,7 +26,11 @@ const FOCUS_MS = 2400;
 const ZOOM_MS = 3200;
 const FOV_DEG = 34;
 /** The idle globe spans this fraction of the screen's narrower side, with space around it. */
-const GLOBE_SCREEN_FRACTION = 0.8;
+const GLOBE_SCREEN_FRACTION = 0.92;
+/** The side of the planet facing you at the start: the Americas, lit up at night. */
+const OPENING_LNG = -78;
+/** How far up the planet moves under a panel, as a share of half the screen height. */
+const RAISE = 0.34;
 // Stop at country/region scale: the native map continues the fly-in from here.
 // The lights raster is 4096 wide and takes this magnification, but the albedo
 // behind it is 2048; at 2.6 its coastlines still read.
@@ -33,22 +38,24 @@ const NEAR_DISTANCE = 2.6;
 
 /**
  * A real 3D Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
- * iOS, Android and the web). NASA's Blue Marble lit by a low sun, NASA's
- * night lights burning on the dark side, a thin blue limb of atmosphere and
- * twinkling stars. The globe spins slowly, then yaws/pitches so the target
- * faces the camera, then the camera dollies in until the city fills the
+ * iOS, Android and the web), as it looks from orbit at night: NASA's Blue
+ * Marble and cloud map barely lit, NASA's city lights in gold and a thin glow
+ * of atmosphere all round. The globe spins slowly, then yaws/pitches so the
+ * target faces the camera, then the camera dollies in until the city fills the
  * view — one continuous shot.
  */
-export function Globe({ target, phase, onArrived, onReady, reducedMotion, style }: GlobeProps) {
+export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised, style }: GlobeProps) {
   const phaseRef = useRef<GlobePhase>(phase);
   const targetRef = useRef(target);
   const arrivedRef = useRef(false);
+  const raisedRef = useRef(raised);
   const callbacks = useRef({ onArrived, onReady });
   useEffect(() => {
     phaseRef.current = phase;
     targetRef.current = target;
+    raisedRef.current = raised;
     callbacks.current = { onArrived, onReady };
-  }, [phase, target, onArrived, onReady]);
+  }, [phase, target, raised, onArrived, onReady]);
 
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
@@ -67,7 +74,7 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
     };
 
     const sphere = buildSphere(reducedMotion ? 32 : 56, reducedMotion ? 64 : 112);
-    const stars = buildStars(Platform.OS === "web" ? 900 : 650);
+    const stars = buildStars(Platform.OS === "web" ? 500 : 350);
 
     const globeProgram = compile(globeVertex, globeFragment);
     const haloProgram = compile(haloVertex, haloFragment);
@@ -85,12 +92,12 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
     const starBuf = buffer(stars, gl.ARRAY_BUFFER);
 
     /** One equirectangular texture, with a 1×1 stand-in colour for the frames before it decodes. */
-    const loadTexture = async (assetModule: number, placeholder: number[]) => {
+    const loadTexture = async (assetModule: number, placeholder: number[], wrapS: number = gl.CLAMP_TO_EDGE) => {
       const tex = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(placeholder));
       try {
@@ -110,12 +117,11 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       }
       return tex;
     };
-    // NASA's Blue Marble for the land and sea, NASA's night lights for the cities.
-    // The lights are what you look at on the way down, so they get 4096 while the albedo
-    // stays at 2048: 4096 is the largest texture most phones accept, and one costs about
-    // 32 MB of memory once decoded.
-    const texture = await loadTexture(require("../../assets/earth/earth-albedo-2048.jpg"), [9, 16, 34, 255]);
+    // NASA's Blue Marble for land and sea, its cloud map, and its night lights. 4096 is the
+    // largest texture most phones accept. The clouds wrap round, because they drift.
+    const texture = await loadTexture(require("../../assets/earth/earth-day-4096.jpg"), [9, 16, 34, 255]);
     const lightsTexture = await loadTexture(require("../../assets/earth/earth-night-lights-4096.jpg"), [0, 0, 0, 255]);
+    const cloudsTexture = await loadTexture(require("../../assets/earth/earth-clouds-2048.jpg"), [0, 0, 0, 255], gl.REPEAT);
     // The glow taps have to land on the lights raster's own neighbouring texels, so this
     // travels with the file above rather than sitting as a number inside the shader.
     const lightsTexel = [1 / 4096, 1 / 2048];
@@ -127,16 +133,8 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
     const halfV = (FOV_DEG * Math.PI) / 360;
     const halfH = Math.atan(Math.tan(halfV) * (width / height));
     const FAR_DISTANCE = 1 / Math.sin(GLOBE_SCREEN_FRACTION * Math.min(halfH, halfV));
-    // The real sun: fixed to the planet at the current time's subsolar point, so
-    // whatever faces the camera is lit exactly as it is right now. Re-read every
-    // frame so a long idle keeps up with the clock.
-    let sunEarthFixed = (() => {
-      const s = subsolarPoint();
-      return earthFixedDirection(s.lat, s.lng);
-    })();
-    let sunSampledAt = Date.now();
-
-    let yaw = 0.9; // radians; spins while idle
+    let yaw = Math.PI - (OPENING_LNG * Math.PI) / 180; // radians; spins while idle
+    let lift = 0; // 0 centred, 1 raised clear of a panel
     let pitch = 0.25;
     let distance = FAR_DISTANCE;
     let focusStart: number | null = null;
@@ -159,7 +157,7 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       const target = targetRef.current;
 
       if (phase === "spin" || !target) {
-        yaw += dt * (reducedMotion ? 0 : 0.12);
+        yaw += dt * (reducedMotion ? 0 : 0.025); // barely drifting, like a wallpaper
         pitch += (0.25 - pitch) * dt * 2;
       } else {
         const want = rotationFor(target.lat, target.lng);
@@ -190,16 +188,14 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       const eye: [number, number, number] = [0, 0, distance];
       const view = lookAt(eye, [0, 0, 0], [0, 1, 0]);
       const model = multiply(rotationX(pitch), rotationY(yaw));
-      if (Date.now() - sunSampledAt > 60_000) {
-        const s = subsolarPoint();
-        sunEarthFixed = earthFixedDirection(s.lat, s.lng);
-        sunSampledAt = Date.now();
-      }
-      const lightDir = rotateDirection(model, sunEarthFixed);
+      lift += ((raisedRef.current ? 1 : 0) - lift) * Math.min(1, dt * 3);
+      // Shifts the whole picture up the screen without changing the perspective.
+      const shown = new Float32Array(projection);
+      shown[9] = -lift * RAISE;
 
       gl.viewport(0, 0, width, height);
       // Space, not navy: the planet should be the only lit thing on screen.
-      gl.clearColor(0.004, 0.006, 0.016, 1);
+      gl.clearColor(0, 0.001, 0.004, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
 
@@ -210,7 +206,7 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
         gl.depthMask(false);
-        gl.uniformMatrix4fv(gl.getUniformLocation(starsProgram, "uProjection"), false, projection);
+        gl.uniformMatrix4fv(gl.getUniformLocation(starsProgram, "uProjection"), false, shown);
         gl.uniformMatrix4fv(gl.getUniformLocation(starsProgram, "uView"), false, multiply(view, rotationY(yaw * 0.15)));
         gl.uniform1f(gl.getUniformLocation(starsProgram, "uTwinkle"), now / 700);
         const aStar = gl.getAttribLocation(starsProgram, "aStar");
@@ -226,10 +222,9 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       gl.useProgram(globeProgram);
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
-      gl.uniformMatrix4fv(gl.getUniformLocation(globeProgram, "uProjection"), false, projection);
+      gl.uniformMatrix4fv(gl.getUniformLocation(globeProgram, "uProjection"), false, shown);
       gl.uniformMatrix4fv(gl.getUniformLocation(globeProgram, "uView"), false, view);
       gl.uniformMatrix4fv(gl.getUniformLocation(globeProgram, "uModel"), false, model);
-      gl.uniform3fv(gl.getUniformLocation(globeProgram, "uLightDir"), new Float32Array(lightDir));
       gl.uniform3fv(gl.getUniformLocation(globeProgram, "uCameraPos"), new Float32Array(eye));
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -238,6 +233,10 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       gl.bindTexture(gl.TEXTURE_2D, lightsTexture);
       gl.uniform1i(gl.getUniformLocation(globeProgram, "uLights"), 1);
       gl.uniform2fv(gl.getUniformLocation(globeProgram, "uLightsTexel"), new Float32Array(lightsTexel));
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, cloudsTexture);
+      gl.uniform1i(gl.getUniformLocation(globeProgram, "uClouds"), 2);
+      gl.uniform1f(gl.getUniformLocation(globeProgram, "uCloudShift"), reducedMotion ? 0 : (now / 600_000) % 1);
       const aPos = gl.getAttribLocation(globeProgram, "aPosition");
       const aUv = gl.getAttribLocation(globeProgram, "aUv");
       gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
@@ -255,9 +254,9 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, style 
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       gl.depthMask(false);
-      gl.uniformMatrix4fv(gl.getUniformLocation(haloProgram, "uProjection"), false, projection);
+      gl.uniformMatrix4fv(gl.getUniformLocation(haloProgram, "uProjection"), false, shown);
       gl.uniformMatrix4fv(gl.getUniformLocation(haloProgram, "uView"), false, view);
-      gl.uniformMatrix4fv(gl.getUniformLocation(haloProgram, "uModel"), false, multiply(model, scale(1.03)));
+      gl.uniformMatrix4fv(gl.getUniformLocation(haloProgram, "uModel"), false, multiply(model, scale(1.16)));
       gl.uniform3fv(gl.getUniformLocation(haloProgram, "uCameraPos"), new Float32Array(eye));
       const aPosH = gl.getAttribLocation(haloProgram, "aPosition");
       gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);

@@ -15,13 +15,15 @@ import { boundsAround } from "../lib/geo/bounds";
 import { useDiscovery } from "../lib/store/discovery";
 import { useSuza } from "../lib/suza/useSuza";
 import { useSpeechToText } from "../lib/voice/useSpeechToText";
+import { tts } from "../lib/voice/tts";
+import { ensureAiConsent } from "../lib/ai/consent";
 import { parseUtterance } from "../lib/suza/parse";
 import { haptic } from "../lib/ui/haptics";
 import type { Intent, SearchTarget } from "../types/search";
 
 const MARBELLA = lookupCoords("", "Marbella")!;
 /** Where the globe goes for someone who skips the question instead of answering it. */
-const DEMO_TARGET: SearchTarget = { label: "Marbella", point: MARBELLA, bounds: boundsAround(MARBELLA, 6), kind: "city", source: "local" };
+const DEFAULT_TARGET: SearchTarget = { label: "Marbella", point: MARBELLA, bounds: boundsAround(MARBELLA, 6), kind: "city", source: "local" };
 
 const WHERE_QUESTION = "Hey, I'm Suza, your personal real estate assistant. Where in the world are you looking?";
 const intentQuestion = (place: string) =>
@@ -34,7 +36,7 @@ const choices: { intent: Intent; title: string; body: string; icon: keyof typeof
   { intent: "buy", title: "Buy a property", body: "Homes for sale, direct from owners", icon: "key-outline", say: "I want to buy a property" },
   { intent: "rent", title: "Rent a property", body: "Long-term and seasonal rentals", icon: "home-outline", say: "I want to rent a property" },
   { intent: "stay", title: "Find a short stay", body: "Weeks or months, furnished", icon: "bed-outline", say: "I'm looking for a short stay" },
-  { intent: "list", title: "Sell or rent out my property", body: "Suza writes the listing from your photos", icon: "camera-outline", say: "I want to list my own property" },
+  { intent: "list", title: "Sell or rent out my property", body: "Add photos, and Suza writes it with you", icon: "camera-outline", say: "I want to list my own property" },
 ];
 
 const listChoices = [
@@ -91,6 +93,9 @@ export default function IntroScreen() {
   const [whereError, setWhereError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  /** Each question's panel rises as her voice starts, not before it. */
+  const [whereShown, setWhereShown] = useState(false);
+  const [questionShown, setQuestionShown] = useState(false);
   const asked = useRef(false);
   const greeted = useRef(false);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -99,6 +104,13 @@ export default function IntroScreen() {
     AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion).catch(() => {});
   }, []);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  // Her first line is fetched while the planet turns, so she speaks as soon as the panel is due.
+  useEffect(() => {
+    void ensureAiConsent().then((allowed) => {
+      if (allowed) void tts.prefetch(WHERE_QUESTION);
+    });
+  }, []);
 
   // Beat one: the planet alone, long enough to read as a planet and not a loading screen.
   useEffect(() => {
@@ -112,7 +124,7 @@ export default function IntroScreen() {
     if (step !== "where" || asked.current) return;
     asked.current = true;
     clearConversation();
-    suza.greet(WHERE_QUESTION);
+    suza.greet(WHERE_QUESTION, undefined, () => setWhereShown(true));
   }, [step, suza, clearConversation]);
 
   // Real places for whatever is being typed, a beat after the typing stops.
@@ -142,6 +154,7 @@ export default function IntroScreen() {
       setStep("flying");
       pushMessage({ role: "user", text: spoken });
       useDiscovery.getState().markAsked("location");
+      void tts.prefetch(intentQuestion(target.label)); // ready by the time the flight lands
       setPhase("focus");
       timers.current.push(setTimeout(() => setPhase("zoom"), reducedMotion ? 200 : 1200));
     },
@@ -204,15 +217,16 @@ export default function IntroScreen() {
     setStep((s) => (s === "intent" || s === "listing" ? s : "intent"));
     if (greeted.current) return;
     greeted.current = true;
+    void tts.prefetch(LISTING_QUESTION);
     suza.ask(
-      intentQuestion(place?.label ?? DEMO_TARGET.label),
+      intentQuestion(place?.label ?? DEFAULT_TARGET.label),
       choices.map((c) => ({ label: c.title, value: c.say })),
-      (heard) => answers.current.intent(heard)
+      () => setQuestionShown(true)
     );
   }, [place, suza]);
 
   function landOnMap(intent: Exclude<Intent, "list">) {
-    const target = place ?? DEMO_TARGET;
+    const target = place ?? DEFAULT_TARGET;
     setIntent(intent);
     setCriteria({ intent });
     setTarget(target);
@@ -232,7 +246,7 @@ export default function IntroScreen() {
       const parsed = parseUtterance(heard);
       const intent = parsed.intent;
       if (!intent) {
-        suza.ask(NOT_CAUGHT_INTENT, choices.map((c) => ({ label: c.title, value: c.say })), (h) => answers.current.intent(h));
+        suza.ask(NOT_CAUGHT_INTENT, choices.map((c) => ({ label: c.title, value: c.say })));
         return;
       }
       const choice = choices.find((c) => c.intent === intent);
@@ -255,7 +269,7 @@ export default function IntroScreen() {
             ? "long"
             : undefined;
       if (!sell && !/\b(rent|let|lease)/i.test(heard) && !duration) {
-        suza.ask("Sorry, I missed that. Selling, or renting it out?", listChoices, (h) => answers.current.listing(h));
+        suza.ask("Sorry, I missed that. Selling, or renting it out?", listChoices);
         return;
       }
       void chooseListing(sell ? "sell" : `rent out ${duration ?? "long"}-term`);
@@ -267,8 +281,9 @@ export default function IntroScreen() {
     await suza.interrupt();
     if (c.intent === "list") {
       setIntent("list");
+      setQuestionShown(false);
       setStep("listing");
-      suza.ask(LISTING_QUESTION, listChoices, (heard) => answers.current.listing(heard));
+      suza.ask(LISTING_QUESTION, listChoices, () => setQuestionShown(true));
       return;
     }
     landOnMap(c.intent);
@@ -293,13 +308,13 @@ export default function IntroScreen() {
     if (step === "earth" || step === "where" || step === "flying") {
       // No answer given, so the globe stops where it is and Marbella stands in.
       setSkipped(true);
-      setPlace((p) => p ?? DEMO_TARGET);
+      setPlace((p) => p ?? DEFAULT_TARGET);
       setPhase("done");
       showIntent();
       return;
     }
     // Skipping the question too: straight to the map, keeping whatever intent was chosen.
-    const target = place ?? DEMO_TARGET;
+    const target = place ?? DEFAULT_TARGET;
     setTarget(target);
     const chosen = useDiscovery.getState().intent;
     setCriteria({ intent: chosen && chosen !== "list" ? chosen : undefined });
@@ -322,7 +337,7 @@ export default function IntroScreen() {
 
   return (
     <View style={styles.screen}>
-      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} />
+      <Globe target={place?.point ?? null} phase={phase} reducedMotion={reducedMotion} onArrived={showIntent} raised={(step === "where" && whereShown) || ((step === "intent" || step === "listing") && questionShown)} />
 
       {step === "flying" && place ? (
         <Animated.View entering={FadeIn.duration(500)} exiting={FadeOut.duration(300)} style={[styles.status, { bottom: insets.bottom + spacing.xl }]}>
@@ -334,7 +349,7 @@ export default function IntroScreen() {
         <Text style={styles.skipText}>{step === "intent" || step === "listing" ? "Skip" : "Skip intro"}</Text>
       </PressableScale>
 
-      {step === "where" ? (
+      {step === "where" && whereShown ? (
         <Animated.View entering={FadeInDown.springify().damping(14).stiffness(140)} style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={styles.greetingRow}>
             <View style={styles.orb}><ZMark size={18} color={colors.white} /></View>
@@ -393,7 +408,7 @@ export default function IntroScreen() {
                   onPress={() =>
                     listening
                       ? void stt.stop().then((text) => void submitPlace(text))
-                      : void stt.start({ autoStop: true, onResult: (text) => void submitPlace(text) })
+                      : void stt.start({ onResult: (text) => void submitPlace(text) })
                   }
                   style={[styles.mic, listening && styles.micActive]}
                 >
@@ -407,22 +422,23 @@ export default function IntroScreen() {
                     : "Type a place or tap one. Spoken answers arrive with the Zouza transcription service."}
                 </Text>
               )}
+              {stt.status === "error" && stt.error ? <Text style={styles.error}>{stt.error}</Text> : null}
             </View>
           </KeyboardAvoidingView>
         </Animated.View>
       ) : null}
 
-      {step === "intent" || step === "listing" ? (
+      {(step === "intent" || step === "listing") && questionShown ? (
         <Animated.View entering={FadeInDown.springify().damping(14).stiffness(140)} style={[styles.panel, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={styles.greetingRow}>
             <View style={styles.orb}><ZMark size={18} color={colors.white} /></View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.greetingTitle}>{step === "listing" ? "Tell me about your place" : (place?.label ?? DEMO_TARGET.label)}</Text>
+              <Text style={styles.greetingTitle}>{step === "listing" ? "Tell me about your place" : (place?.label ?? DEFAULT_TARGET.label)}</Text>
               <Text style={styles.greetingBody}>
                 {step === "listing"
                   ? "Selling, or renting it out? Short-term, seasonal or long-term?"
                   : skipped
-                    ? "A demo destination for now — change it any time from the search bar. What brings you here?"
+                    ? "Starting in Marbella. Change it any time from the search bar. What brings you here?"
                     : "What brings you here?"}
               </Text>
             </View>
@@ -475,6 +491,7 @@ export default function IntroScreen() {
             ) : (
               <Text style={styles.voiceHint}>{Platform.OS === "web" ? "Tap a choice, or use a browser with speech recognition to answer by voice." : "Tap a choice to continue. Voice answers arrive with the Zouza transcription service."}</Text>
             )}
+            {suza.error ? <Text style={styles.error}>{suza.error}</Text> : null}
           </View>
         </Animated.View>
       ) : null}

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { BlurView } from "expo-blur";
@@ -22,9 +22,13 @@ import { coordsFor } from "../../lib/geo/cities";
 import { openUrl, showOnMapUrl } from "../../lib/geo/travel";
 import type { NearbyPlace } from "../../lib/geo/places";
 import { bookingCopy, bookingKindFor } from "../../lib/booking/dates";
-import { getListingById } from "../../lib/mock/listings";
-import { mockReviews } from "../../lib/mock/reviews";
-import { getSavedListingIds, startConversation, toggleSavedListing } from "../../lib/mock/storage";
+import { findListings } from "../../lib/listings/lookup";
+import { ReportSheet } from "../../components/safety/ReportSheet";
+import { useSession } from "../../lib/auth/session";
+import { fetchThread, openConversation, sendMessage } from "../../lib/supabase/social";
+import { isSupabaseConfigured } from "../../lib/supabase/client";
+import { isUuid } from "../../lib/social/map";
+import { getSavedListingIds, toggleSavedListing } from "../../lib/storage/saved";
 import {
   formatDate,
   formatMoney,
@@ -59,7 +63,13 @@ function amenitiesFor(listing: Listing): Amenity[] {
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const listing = getListingById(id);
+  // undefined while looking, null when there is no such home (or it is hidden from you).
+  const [listing, setListing] = useState<Listing | null | undefined>(undefined);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [messaging, setMessaging] = useState(false);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const session = useSession();
+  const me = session.status === "signedIn" ? session.userId : null;
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [saved, setSaved] = useState(false);
@@ -90,6 +100,16 @@ export default function ListingDetailScreen() {
   const onPlaces = useCallback((places: NearbyPlace[]) => setNearby(places.slice(0, 12)), []);
   const center = useMemo(() => (listing ? coordsFor(listing) : null), [listing]);
 
+  useEffect(() => {
+    let alive = true;
+    findListings([id])
+      .then(([found]) => alive && setListing(found ?? null))
+      .catch(() => alive && setListing(null));
+    return () => {
+      alive = false;
+    };
+  }, [id, me]);
+
   useFocusEffect(
     useCallback(() => {
       if (id) getSavedListingIds().then((ids) => setSaved(ids.includes(id)));
@@ -99,24 +119,47 @@ export default function ListingDetailScreen() {
   if (!listing) {
     return (
       <SafeAreaView style={styles.safe}>
-        <Text style={styles.notFound}>Listing not found.</Text>
+        {listing === null ? <Text style={styles.notFound}>This home is no longer listed.</Text> : null}
+        <Button label="Back" variant="link" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))} />
       </SafeAreaView>
     );
   }
 
   const sale = isSale(listing);
-  const reviews = mockReviews.filter((r) => r.listing_id === listing.id);
   const rating = formatRating(listing);
-  const reviewCount = reviews.length || reviewCountFor(listing);
+  const reviewCount = reviewCountFor(listing);
   const favourite = isGuestFavourite(listing);
   const amenities = amenitiesFor(listing);
   const { amount, unit } = priceParts(listing);
   const kind = bookingKindFor(listing);
   const areaLabel = `${listing.address_area}, ${listing.city}`;
 
+  // Only a real home published by someone else can be written to or booked.
+  const real = isSupabaseConfigured && isUuid(listing.id);
+  const mine = !!me && listing.owner_id === me;
+  const contactable = real && !mine;
+
   async function messageOwner() {
-    const conversation = await startConversation(listing!, `Hi! I’m interested in ${listing!.title}. Is it still available?`);
-    router.push(`/messages/${conversation.id}`);
+    if (!me) return router.push("/auth/login");
+    setMessaging(true);
+    setMessageError(null);
+    const thread = await openConversation(me, listing!);
+    if (!thread.ok) {
+      setMessaging(false);
+      return setMessageError(thread.message);
+    }
+    // A new thread gets a first line so the owner has something to answer.
+    const existing = await fetchThread(me, thread.data).catch(() => null);
+    if (existing && existing.messages.length === 0) {
+      await sendMessage(me, thread.data, `Hi! I’m interested in ${listing!.title}. Is it still available?`);
+    }
+    setMessaging(false);
+    router.push(`/messages/${thread.data}`);
+  }
+
+  function openBooking() {
+    if (!me) return router.push("/auth/login");
+    setBookingOpen(true);
   }
 
   async function toggleSave() {
@@ -145,7 +188,7 @@ export default function ListingDetailScreen() {
           <Animated.View style={[styles.galleryControls, { top: insets.top + spacing.sm }, overlayStyle]}>
             <IconButton icon="chevron-back" accessibilityLabel="Back" variant="overlay" onPress={() => router.back()} />
             <View style={styles.galleryRight}>
-              <IconButton icon="share-outline" accessibilityLabel="Share" variant="overlay" />
+              {contactable ? <IconButton icon="flag-outline" accessibilityLabel="Report this home" variant="overlay" onPress={() => setReportOpen(true)} /> : null}
               <IconButton icon={saved ? "heart" : "heart-outline"} accessibilityLabel={saved ? "Remove from wishlist" : "Save to wishlist"} selected={saved} variant="overlay" color={saved ? colors.primary : colors.text} onPress={toggleSave} />
             </View>
           </Animated.View>
@@ -182,8 +225,8 @@ export default function ListingDetailScreen() {
             <View style={styles.ratingRow}>
               <Ionicons name="star" size={14} color={colors.text} />
               <Text style={styles.ratingText}>{rating}</Text>
-              <Text style={styles.ratingDot}>·</Text>
-              <Text style={styles.ratingReviews}>{reviewCount} reviews</Text>
+              {reviewCount > 0 ? <Text style={styles.ratingDot}>·</Text> : null}
+              {reviewCount > 0 ? <Text style={styles.ratingReviews}>{reviewCount} reviews</Text> : null}
             </View>
           )}
 
@@ -201,7 +244,9 @@ export default function ListingDetailScreen() {
             </View>
             {listing.verified_owner ? <Ionicons name="shield-checkmark" size={22} color={colors.primary} /> : null}
           </View>
-          <Button label="Message owner" variant="outline" icon="chatbubble-outline" onPress={messageOwner} style={{ marginTop: spacing.md }} />
+          {contactable ? <Button label="Message owner" variant="outline" icon="chatbubble-outline" loading={messaging} onPress={messageOwner} style={{ marginTop: spacing.md }} /> : null}
+          {mine ? <Button label="Manage in your dashboard" variant="outline" onPress={() => router.push("/owner-dashboard")} style={{ marginTop: spacing.md }} /> : null}
+          {messageError ? <Text style={styles.muted}>{messageError}</Text> : null}
 
           <Divider />
 
@@ -299,35 +344,6 @@ export default function ListingDetailScreen() {
 
           <Divider />
 
-          {/* Reviews */}
-          <View style={styles.reviewsHeader}>
-            <Ionicons name="star" size={18} color={colors.text} />
-            <Text style={styles.sectionTitle}>{rating} · {reviewCount} reviews</Text>
-          </View>
-          {reviews.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.reviewsScroll} contentContainerStyle={{ paddingRight: spacing.lg }}>
-              {reviews.map((r) => (
-                <View key={r.id} style={styles.reviewCard}>
-                  <View style={styles.stars}>
-                    {[0, 1, 2, 3, 4].map((i) => (
-                      <Ionicons key={i} name="star" size={11} color={i < r.rating ? colors.text : colors.border} />
-                    ))}
-                    <Text style={styles.reviewDate}> · {new Date(r.created_at).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</Text>
-                  </View>
-                  <Text style={styles.reviewText} numberOfLines={4}>{r.text}</Text>
-                  <View style={styles.reviewAuthor}>
-                    <Avatar name={r.author_name} size={36} />
-                    <Text style={styles.reviewAuthorName}>{r.author_name}</Text>
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-          ) : (
-            <Text style={styles.muted}>Reviews from verified viewings will appear here.</Text>
-          )}
-
-          <Divider />
-
           {/* FAQ */}
           <Text style={styles.sectionTitle}>Things to know</Text>
           {listing.faq.map((item, i) => (
@@ -340,14 +356,9 @@ export default function ListingDetailScreen() {
           <Divider />
 
           <Text style={styles.sectionTitle}>Ask Suzi</Text>
-          <Text style={[styles.muted, { marginBottom: spacing.md }]}>Suzi knows this listing’s facts and answers instantly, any time.</Text>
+          <Text style={[styles.muted, { marginBottom: spacing.md }]}>Ask about this home. Suzi answers from what the owner told us.</Text>
           <PropertyAgentPanel listing={listing} />
 
-          <Divider />
-
-          <Text style={styles.muted}>
-            A standard contract template becomes available once a viewing is confirmed. Zouza does not provide legal advice — review it with a professional before signing.
-          </Text>
         </View>
       </Animated.ScrollView>
 
@@ -371,11 +382,11 @@ export default function ListingDetailScreen() {
             <Text style={styles.barPriceAmount}>{amount}</Text>
             {unit ? <Text style={styles.barPriceUnit}> {unit}</Text> : null}
           </Text>
-          <Pressable onPress={() => setBookingOpen(true)}>
+          <Pressable disabled={!contactable} onPress={openBooking}>
             <Text style={styles.barMeta}>{kind === "stay" ? "Select dates" : listing.available_from ? `Available ${formatDate(listing.available_from)}` : "Pick a viewing day"}</Text>
           </Pressable>
         </View>
-        <Button label={bookingCopy[kind].cta} onPress={() => setBookingOpen(true)} style={{ minWidth: 150 }} />
+        {contactable ? <Button label={bookingCopy[kind].cta} onPress={openBooking} style={{ minWidth: 150 }} /> : null}
       </View>
 
       <BookingSheet
@@ -384,8 +395,15 @@ export default function ListingDetailScreen() {
         onClose={() => setBookingOpen(false)}
         onSubmitted={(_booking, conversationId) => {
           setBookingOpen(false);
-          router.push(`/messages/${conversationId}`);
+          router.push(conversationId ? `/messages/${conversationId}` : "/bookings");
         }}
+      />
+      <ReportSheet
+        visible={reportOpen}
+        onClose={() => setReportOpen(false)}
+        target={{ type: "listing", id: listing.id }}
+        personId={listing.owner_id}
+        onBlocked={() => router.replace("/(tabs)")}
       />
     </View>
   );
@@ -413,6 +431,7 @@ function PriceRow({ label, value, emphasize }: { label: string; value: string; e
 }
 
 const styles = StyleSheet.create({
+  stars: { flexDirection: "row", alignItems: "center", gap: 1, marginTop: 2 },
   safe: { flex: 1, backgroundColor: colors.bg },
   notFound: { padding: spacing.lg, ...typography.body, color: colors.text },
   galleryControls: { position: "absolute", left: spacing.md, right: spacing.md, flexDirection: "row", justifyContent: "space-between" },
@@ -439,7 +458,6 @@ const styles = StyleSheet.create({
   favouriteTitle: { ...typography.h4, color: colors.text, lineHeight: 18 },
   favouriteBig: { ...typography.h3, color: colors.text },
   favouriteSmall: { ...typography.micro, color: colors.text, textDecorationLine: "underline", marginTop: 2 },
-  stars: { flexDirection: "row", alignItems: "center", gap: 1, marginTop: 2 },
   hostRow: { flexDirection: "row", alignItems: "center" },
   hostName: { ...typography.bodyBold, color: colors.text },
   hostMeta: { ...typography.small, color: colors.textSecondary, marginTop: 2 },
@@ -457,15 +475,6 @@ const styles = StyleSheet.create({
   priceValue: { ...typography.body, color: colors.text },
   priceEmphasis: { fontWeight: "600" },
   priceTotalDivider: { height: 1, backgroundColor: colors.divider, marginVertical: spacing.sm },
-  reviewsHeader: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  reviewsScroll: { marginHorizontal: -spacing.lg, paddingLeft: spacing.lg },
-  reviewCard: {
-    width: 280, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.lg, marginRight: spacing.md,
-  },
-  reviewDate: { ...typography.micro, color: colors.textSecondary },
-  reviewText: { ...typography.body, color: colors.text, marginTop: spacing.sm, minHeight: 72 },
-  reviewAuthor: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
-  reviewAuthorName: { ...typography.smallBold, color: colors.text },
   muted: { ...typography.small, color: colors.textSecondary },
   faqRow: { paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.divider },
   faqQ: { ...typography.bodyBold, color: colors.text },

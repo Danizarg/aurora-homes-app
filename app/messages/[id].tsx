@@ -7,7 +7,9 @@ import { colors, radius, spacing, typography } from "../../constants/theme";
 import { IconButton } from "../../components/ui/IconButton";
 import { Avatar } from "../../components/ui/Avatar";
 import { ZMark } from "../../components/brand/ZMark";
-import { addMessage, getBookingRequests, getConversation, getMessages, markConversationRead } from "../../lib/mock/storage";
+import { ReportSheet } from "../../components/safety/ReportSheet";
+import { useSession } from "../../lib/auth/session";
+import { fetchRequests, fetchThread, markRead, sendMessage, watchMessages } from "../../lib/supabase/social";
 import { describeBooking } from "../../lib/booking/dates";
 import type { BookingRequest, Conversation, Message } from "../../types";
 
@@ -17,25 +19,51 @@ export default function ConversationScreen() {
   const [booking, setBooking] = useState<BookingRequest | undefined>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const session = useSession();
+  const me = session.status === "signedIn" ? session.userId : null;
+
+  const add = useCallback((message: Message) => setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message])), []);
 
   useFocusEffect(
     useCallback(() => {
-      if (!id) return;
-      getConversation(id).then(async (c) => {
-        setConversation(c);
-        if (c?.booking_id) setBooking((await getBookingRequests()).find((b) => b.id === c.booking_id));
+      if (!id || !me) return;
+      let alive = true;
+      fetchThread(me, id)
+        .then(async (thread) => {
+          if (!alive) return;
+          if (!thread) return setError("This conversation is no longer available.");
+          setConversation(thread.conversation);
+          setMessages(thread.messages);
+          setError(null);
+          void markRead(id);
+          if (thread.conversation.booking_id) {
+            const { made, received } = await fetchRequests(me);
+            if (alive) setBooking([...made, ...received].find((b) => b.id === thread.conversation.booking_id));
+          }
+        })
+        .catch(() => alive && setError("Couldn't load this conversation. Check your connection."));
+      const stop = watchMessages(me, id, (message) => {
+        add(message);
+        void markRead(id);
       });
-      getMessages(id).then(setMessages);
-      markConversationRead(id);
-    }, [id])
+      return () => {
+        alive = false;
+        stop();
+      };
+    }, [id, me, add])
   );
 
   async function send() {
     const text = input.trim();
-    if (!text || !id) return;
+    if (!text || !id || !me) return;
     setInput("");
-    const message = await addMessage(id, "me", text);
-    setMessages((prev) => [...prev, message]);
+    setError(null);
+    const result = await sendMessage(me, id, text);
+    if (result.ok) return add(result.data);
+    setInput(text);
+    setError(result.message);
   }
 
   const name = conversation?.participant_name ?? "Owner";
@@ -51,14 +79,14 @@ export default function ConversationScreen() {
             <Text style={styles.headerSubtitle} numberOfLines={1}>{conversation?.listing_title}</Text>
           </View>
         </Pressable>
-        <IconButton icon="ellipsis-horizontal" accessibilityLabel="More options" variant="plain" size={40} />
+        <IconButton icon="ellipsis-horizontal" accessibilityLabel="Report or block" variant="plain" size={40} onPress={() => conversation && setReportOpen(true)} />
       </View>
 
       {booking ? (
         <Pressable style={styles.bookingBar} onPress={() => router.push("/bookings")}>
           <Ionicons name="calendar-outline" size={18} color={colors.text} />
           <Text style={styles.bookingText} numberOfLines={1}>{describeBooking(booking)}</Text>
-          <Text style={styles.bookingStatus}>{booking.status === "pending" ? "Awaiting owner" : booking.status === "confirmed" ? "Confirmed" : "Declined"}</Text>
+          <Text style={styles.bookingStatus}>{booking.status === "pending" ? "Awaiting owner" : booking.status === "confirmed" ? "Confirmed" : booking.status === "declined" ? "Declined" : "Cancelled"}</Text>
         </Pressable>
       ) : null}
 
@@ -69,7 +97,7 @@ export default function ConversationScreen() {
           contentContainerStyle={styles.messagesList}
           ListHeaderComponent={
             <Text style={styles.notice}>
-              The owner is notified of every message. Suzi answers questions about the home instantly on the listing page.
+              New messages appear here when you open the app. Suzi answers questions about the home on the listing page.
             </Text>
           }
           renderItem={({ item }) => {
@@ -92,6 +120,8 @@ export default function ConversationScreen() {
           }}
         />
 
+        {error ? <Text style={styles.notice}>{error}</Text> : null}
+
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
@@ -107,6 +137,16 @@ export default function ConversationScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      {conversation ? (
+        <ReportSheet
+          visible={reportOpen}
+          onClose={() => setReportOpen(false)}
+          target={{ type: "user", id: conversation.other_user_id }}
+          personId={conversation.other_user_id}
+          onBlocked={() => router.replace("/(tabs)/messages")}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

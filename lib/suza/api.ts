@@ -1,32 +1,25 @@
-import { Platform } from "react-native";
-import Constants from "expo-constants";
-
 /**
- * Where Suza's server endpoints live. They are Expo API routes in this repo
- * (app/api/suza/*+api.ts), so:
- *  - on the web they are same-origin;
- *  - in development on a phone they are served by the dev server (LAN or tunnel),
- *    whose host expo-constants knows;
- *  - in production, EXPO_PUBLIC_SUZA_API_URL points at the deployed server
- *    (EAS Hosting or wherever `expo export --platform web` is served).
- * Keys never live in the app: the routes read them from the server's env.
+ * Where Suza's server endpoints live: on the website (zouza.ai/api/suza/*), which
+ * holds the provider keys. EXPO_PUBLIC_SUZA_API_URL points somewhere else, for
+ * instance a website running on this computer during development.
  */
-export function suzaApiBase(): string | null {
-  const explicit = process.env.EXPO_PUBLIC_SUZA_API_URL?.replace(/\/$/, "");
-  if (explicit) return explicit;
-  if (Platform.OS === "web") return "";
-  const host = Constants.expoConfig?.hostUri;
-  if (host) return `${host.includes(":") ? "http" : "https"}://${host.replace(/\/$/, "")}`;
-  return null;
+export function suzaApiBase(): string {
+  const base = process.env.EXPO_PUBLIC_SUZA_API_URL || process.env.EXPO_PUBLIC_APP_URL || "https://www.zouza.ai";
+  return base.replace(/\/$/, "");
+}
+
+interface Health {
+  ok?: boolean;
+  /** Changes when a route would answer differently, e.g. a new voice. */
+  version?: string;
 }
 
 const health = new Map<string, Promise<boolean>>();
+const versions = new Map<string, string>();
 
 /** True when the endpoint exists and reports it is configured (has its key). Cached per app run. */
 export function suzaEndpointReady(path: string): Promise<boolean> {
-  const base = suzaApiBase();
-  if (base === null) return Promise.resolve(false);
-  const url = `${base}${path}`;
+  const url = suzaUrl(path);
   let p = health.get(url);
   if (!p) {
     p = (async () => {
@@ -35,7 +28,8 @@ export function suzaEndpointReady(path: string): Promise<boolean> {
       try {
         const res = await fetch(url, { method: "GET", headers: { accept: "application/json" }, signal: controller.signal });
         if (!res.ok) return false;
-        const json = (await res.json()) as { ok?: boolean };
+        const json = (await res.json()) as Health;
+        if (json.version) versions.set(url, json.version);
         return json.ok === true;
       } catch {
         return false;
@@ -50,7 +44,11 @@ export function suzaEndpointReady(path: string): Promise<boolean> {
   return p;
 }
 
-export function suzaUrl(path: string): string | null {
-  const base = suzaApiBase();
-  return base === null ? null : `${base}${path}`;
+/** The version the endpoint last reported; "" before it has been asked. */
+export function suzaEndpointVersion(path: string): string {
+  return versions.get(suzaUrl(path)) ?? "";
+}
+
+export function suzaUrl(path: string): string {
+  return `${suzaApiBase()}${path}`;
 }

@@ -7,7 +7,8 @@ import { Button } from "../ui/Button";
 import { ScreenHeader } from "../ui/ScreenHeader";
 import { Calendar, type DateRange } from "./Calendar";
 import { blockedDaysFrom, bookingCopy, bookingKindFor, describeBooking, earliestDate, formatDay, nightsBetween } from "../../lib/booking/dates";
-import { addBookingRequest, getBookingRequests, startConversation } from "../../lib/mock/storage";
+import { useSession } from "../../lib/auth/session";
+import { fetchBusyRanges, openConversation, requestViewing, sendMessage } from "../../lib/supabase/social";
 import { formatMoney, priceParts } from "../../lib/listings/presentation";
 import { haptic } from "../../lib/ui/haptics";
 import type { BookingRequest, Listing } from "../../types";
@@ -16,8 +17,8 @@ interface BookingSheetProps {
   listing: Listing;
   visible: boolean;
   onClose: () => void;
-  /** Called with the saved request and the conversation it opened. */
-  onSubmitted: (booking: BookingRequest, conversationId: string) => void;
+  /** Called with the sent request and the conversation about it, if one could be opened. */
+  onSubmitted: (booking: BookingRequest, conversationId: string | null) => void;
 }
 
 /**
@@ -33,15 +34,20 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
   const [note, setNote] = useState("");
   const [blocked, setBlocked] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const session = useSession();
+  const me = session.status === "signedIn" ? session.userId : null;
 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    getBookingRequests().then((all) => {
+    fetchBusyRanges(listing.id).then((taken) => {
       if (cancelled) return;
-      setBlocked(blockedDaysFrom(all, listing.id));
       setRange({});
       setNote("");
+      setError(null);
+      const asBookings = taken.map((t) => ({ listing_id: listing.id, kind: "stay", start_date: t.start, end_date: t.end, status: "confirmed" }) as BookingRequest);
+      setBlocked(blockedDaysFrom(asBookings, listing.id));
     });
     return () => {
       cancelled = true;
@@ -61,30 +67,33 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
   }
 
   async function submit() {
-    if (!complete || !range.start) return;
+    if (!complete || !range.start || !me) return;
     setSubmitting(true);
-    const booking = await addBookingRequest({
-      listing_id: listing.id,
-      listing_title: listing.title,
+    setError(null);
+    const sent = await requestViewing(me, listing, {
       kind,
-      start_date: range.start,
-      end_date: kind === "stay" ? range.end : undefined,
+      start: range.start,
+      end: kind === "stay" ? range.end : undefined,
       guests: kind === "stay" ? guests : undefined,
-      message: note.trim() || undefined,
+      note: note.trim() || undefined,
     });
+    if (!sent.ok) {
+      setSubmitting(false);
+      return setError(sent.message);
+    }
+    const booking = sent.data;
     const intro =
       kind === "stay"
         ? `Hi! I'd like to book ${listing.title} for ${guests} ${guests === 1 ? "guest" : "guests"}, ${describeBooking(booking)}.`
         : kind === "move_in"
           ? `Hi! I'd like to move into ${listing.title} on ${formatDay(range.start, true)}.`
           : `Hi! I'd like to view ${listing.title} on ${formatDay(range.start, true)}. Which time suits you?`;
-    const conversation = await startConversation(listing, note.trim() ? `${intro}\n\n${note.trim()}` : intro, {
-      bookingId: booking.id,
-      qualifiedLead: true,
-    });
+    // The request is in; the chat message is a courtesy on top of it.
+    const thread = await openConversation(me, listing);
+    if (thread.ok) await sendMessage(me, thread.data, note.trim() ? `${intro}\n\n${note.trim()}` : intro);
     setSubmitting(false);
     haptic.success();
-    onSubmitted(booking, conversation.id);
+    onSubmitted(booking, thread.ok ? thread.data : null);
   }
 
   return (
@@ -130,6 +139,7 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
           />
         </View>
 
+        {error ? <Text style={styles.error}>{error}</Text> : null}
         <View style={styles.footer}>
           <View style={{ flex: 1 }}>
             <Text style={styles.footerPrice}>
@@ -166,6 +176,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1, borderTopColor: colors.divider, backgroundColor: colors.white, ...shadow.bar,
   },
   footerPrice: {},
+  error: { ...typography.small, color: colors.error, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   footerAmount: { ...typography.bodyBold, color: colors.text },
   footerUnit: { ...typography.small, color: colors.text },
   footerDates: { ...typography.small, color: colors.text, textDecorationLine: "underline", marginTop: 2 },

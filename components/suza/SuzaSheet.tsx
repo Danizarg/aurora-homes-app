@@ -19,7 +19,7 @@ interface SuzaSheetProps {
   onClose: () => void;
 }
 
-const stateLabel = { idle: "Ask me anything", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking" } as const;
+const stateLabel = { idle: "Ask me anything", listening: "Listening… tap ✓ when you're done", thinking: "Thinking…", speaking: "Speaking" } as const;
 
 /**
  * Suza's conversation panel: a compact bottom sheet over the map that

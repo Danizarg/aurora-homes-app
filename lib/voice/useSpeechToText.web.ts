@@ -20,8 +20,8 @@ function getRecognition(): (new () => Recognition) | null {
 
 /**
  * Browser speech recognition (Chrome, Edge, Safari 14.1+). Real, free,
- * on-device or vendor-hosted. Hands-free turns use `continuous = false`, so
- * the browser ends the session itself after the person pauses.
+ * on-device or vendor-hosted. Manual: it listens until the person taps again
+ * (a browser that ends the session by itself still passes the words on).
  */
 export function useSpeechToText(): SpeechToText {
   const Ctor = getRecognition();
@@ -43,10 +43,11 @@ export function useSpeechToText(): SpeechToText {
       latest.current = "";
       setPartial("");
       setError(null);
-      autoResult.current = options.autoStop ? options.onResult ?? null : null;
+      autoResult.current = options.onResult ?? null;
       const r = new Ctor();
       r.lang = "en-GB";
-      r.continuous = !options.autoStop;
+      // Keeps listening through pauses; the person ends it by tapping again.
+      r.continuous = true;
       r.interimResults = true;
       r.onresult = (e) => {
         let interim = "";

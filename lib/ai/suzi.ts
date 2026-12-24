@@ -5,10 +5,11 @@
 //
 // EXPO_PUBLIC_APP_URL points at the website; it defaults to production so a
 // TestFlight build works with no .env at all.
+import { ensureAiConsent } from "./consent";
 import type { AiGeneratedContent, FaqItem, Listing } from "../../types";
 import { answerAgentQuestion, generateListingContent as generateLocally, type ListingDraftInput } from "./service";
 
-const APP_URL = (process.env.EXPO_PUBLIC_APP_URL || "https://zouza.ai").replace(/\/$/, "");
+const APP_URL = (process.env.EXPO_PUBLIC_APP_URL || "https://www.zouza.ai").replace(/\/$/, "");
 const TIMEOUT_MS = 30_000;
 
 export interface SuziTurn {
@@ -17,6 +18,7 @@ export interface SuziTurn {
 }
 
 async function post<T>(path: string, body: unknown, timeoutMs = TIMEOUT_MS): Promise<T | null> {
+  if (!(await ensureAiConsent())) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -106,13 +108,11 @@ interface GeneratedFromWeb {
   ownerRulesSummary: string;
   faq: FaqItem[];
   agentKnowledgeBase: string[];
-  translations: Record<string, "ready" | "pending">;
 }
 
 /**
  * Generate the written listing with the real model, falling back to the
- * local template. The local result always supplies the translation map —
- * the web returns readiness flags, not translated text.
+ * local template.
  */
 export async function generateListing(input: ListingDraftInput): Promise<AiGeneratedContent> {
   const local = await generateLocally(input);

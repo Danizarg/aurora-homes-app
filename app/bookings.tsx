@@ -9,43 +9,67 @@ import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PressableScale } from "../components/ui/PressableScale";
 import { Reveal } from "../components/ui/Reveal";
-import { getBookingRequests, getConversations, getStoredListings } from "../lib/mock/storage";
-import { getListingById } from "../lib/mock/listings";
+import { findListings } from "../lib/listings/lookup";
+import { useSession } from "../lib/auth/session";
+import { fetchConversations, fetchRequests, setRequestStatus } from "../lib/supabase/social";
+import { Button } from "../components/ui/Button";
 import { describeBooking } from "../lib/booking/dates";
 import type { BookingRequest, Conversation, Listing } from "../types";
 
-const statusTone = { pending: "muted", confirmed: "success", declined: "outline" } as const;
-const statusLabel = { pending: "Awaiting owner", confirmed: "Confirmed", declined: "Declined" } as const;
+const statusTone = { pending: "muted", confirmed: "success", declined: "outline", cancelled: "outline" } as const;
+const statusLabel = { pending: "Awaiting owner", confirmed: "Confirmed", declined: "Declined", cancelled: "Cancelled" } as const;
 
 /** Airbnb's "Trips": every stay, move-in or viewing the user has requested. */
 export default function BookingsScreen() {
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [stored, setStored] = useState<Listing[]>([]);
+  const [homes, setHomes] = useState<Listing[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const session = useSession();
+  const me = session.status === "signedIn" ? session.userId : null;
   // Nothing is drawn under the heading until the first read is back, so
   // "No trips booked" never flashes up ahead of the requests themselves.
   const [loaded, setLoaded] = useState(false);
 
-  useFocusEffect(
-    useCallback(() => {
-      getBookingRequests().then(setBookings).finally(() => setLoaded(true));
-      getConversations().then(setConversations);
-      getStoredListings().then(setStored);
-    }, [])
-  );
+  const load = useCallback(() => {
+    if (session.status === "loading") return;
+    if (!me) {
+      setBookings([]);
+      setLoaded(true);
+      return;
+    }
+    Promise.all([fetchRequests(me), fetchConversations(me)])
+      .then(async ([{ made }, threads]) => {
+        setBookings(made);
+        setConversations(threads);
+        setError(null);
+        setHomes(await findListings(made.map((b) => b.listing_id)));
+      })
+      .catch(() => setError("Couldn’t load your requests. Check your connection."))
+      .finally(() => setLoaded(true));
+  }, [me, session.status]);
 
-  const upcoming = bookings.filter((b) => b.status !== "declined");
-  const past = bookings.filter((b) => b.status === "declined");
+  useFocusEffect(load);
+
+  const over = (b: BookingRequest) => b.status === "declined" || b.status === "cancelled";
+  const upcoming = bookings.filter((b) => !over(b));
+  const past = bookings.filter(over);
+
+  async function cancel(id: string) {
+    const result = await setRequestStatus(id, "cancelled");
+    if (!result.ok) return setError(result.message);
+    load();
+  }
 
   function listingFor(b: BookingRequest) {
-    return getListingById(b.listing_id) ?? stored.find((l) => l.id === b.listing_id);
+    return homes.find((l) => l.id === b.listing_id);
   }
 
   // A plain function rather than a component declared in here: a component
   // made anew on every render would remount each row, and its photo, each time.
   function renderRow(b: BookingRequest) {
     const listing = listingFor(b);
-    const conversation = conversations.find((c) => c.booking_id === b.id || c.listing_id === b.listing_id);
+    const conversation = conversations.find((c) => c.listing_id === b.listing_id);
     return (
       <PressableScale
         key={b.id}
@@ -59,6 +83,7 @@ export default function BookingsScreen() {
           <Text style={styles.title} numberOfLines={1}>{b.listing_title}</Text>
           <Text style={styles.meta}>{describeBooking(b)}{b.guests ? ` · ${b.guests} guests` : ""}</Text>
           <Badge label={statusLabel[b.status]} tone={statusTone[b.status]} style={{ marginTop: spacing.sm }} />
+          {!over(b) ? <Button label="Cancel request" variant="link" size="sm" onPress={() => void cancel(b.id)} style={{ marginTop: spacing.sm, alignSelf: "flex-start" }} /> : null}
         </View>
       </PressableScale>
     );
@@ -69,21 +94,22 @@ export default function BookingsScreen() {
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.heading}>Trips & viewings</Text>
+        {error ? <Text style={styles.meta}>{error}</Text> : null}
         {!loaded ? null : (
           <Reveal variant="fade">
             {bookings.length === 0 ? (
               <EmptyState
-                title="No trips booked… yet!"
+                title={me ? "No trips booked… yet!" : "Log in to see your requests"}
                 subtitle="Pick dates on any home to request a stay, a move-in date or a viewing. Requests show up here."
-                actionLabel="Start exploring"
-                onAction={() => router.push("/(tabs)")}
+                actionLabel={me ? "Start exploring" : "Log in"}
+                onAction={() => router.push(me ? "/(tabs)" : "/auth/login")}
               />
             ) : (
               <>
                 {upcoming.map(renderRow)}
                 {past.length > 0 ? (
                   <>
-                    <Text style={styles.section}>Declined</Text>
+                    <Text style={styles.section}>Declined or cancelled</Text>
                     {past.map(renderRow)}
                   </>
                 ) : null}

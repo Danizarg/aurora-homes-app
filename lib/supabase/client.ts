@@ -3,7 +3,7 @@
 // names are mapped in lib/supabase/listingRow.ts.
 //
 // Setup: put EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY (the publishable key) in
-// .env. Without them the app runs on local mock data (see lib/mock) and accounts are unavailable.
+// .env. Without them there are no listings and accounts are unavailable.
 import "react-native-url-polyfill/auto";
 import { createClient } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
