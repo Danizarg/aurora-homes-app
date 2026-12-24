@@ -3,12 +3,14 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { colors } from "../constants/theme";
 import { AuthProvider } from "../lib/auth/session";
+import { PurchasesBridge } from "../components/billing/PurchasesBridge";
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
         <StatusBar style="dark" />
+        <PurchasesBridge />
         <Stack
           screenOptions={{
             headerShown: false,
