@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
@@ -17,12 +17,14 @@ import { invalidateRemoteListings } from "../../lib/search/service";
 import { useSession } from "../../lib/auth/session";
 import { deleteAccount, signOut } from "../../lib/auth/service";
 import { hasAiConsent, setAiConsent } from "../../lib/ai/consent";
+import { activeProducts } from "../../lib/billing/purchases";
 
 type MenuItem = { icon: keyof typeof Ionicons.glyphMap; label: string; route: string };
 
 const settings: MenuItem[] = [
   { icon: "business-outline", label: "Owner dashboard", route: "/owner-dashboard" },
   { icon: "shield-checkmark-outline", label: "Trust & verification", route: "/trust" },
+  { icon: "ribbon-outline", label: "Your plan", route: "/plans" },
   { icon: "pricetag-outline", label: "Pricing & fees", route: "/pricing" },
 ];
 
@@ -48,6 +50,18 @@ export default function ProfileScreen() {
   const [deleteStep, setDeleteStep] = useState<"idle" | "confirm" | "deleting" | "failed">("idle");
   const session = useSession();
   const userId = session.status === "signedIn" ? session.userId : null;
+  // Apple bills a plan bought in the app, and deleting the account does not stop that.
+  const [paysApple, setPaysApple] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    void activeProducts().then((products) => {
+      if (alive) setPaysApple(products.length > 0);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
   const displayName = session.status === "signedIn" ? session.fullName || session.email.split("@")[0] : "";
 
   // Two taps within a few seconds, so a stray touch can't wipe the device state.
@@ -216,7 +230,7 @@ export default function ProfileScreen() {
                 <Text style={styles.menuSub}>
                   {deleteStep === "failed"
                     ? "We couldn't delete your account. Check your connection and try again, or write to info@zouza.ai."
-                    : "This permanently removes your account, your listings and their photos, and your messages. It cannot be undone."}
+                    : `This permanently removes your account, your listings and their photos, and your messages. It cannot be undone.${userId && paysApple ? " Your plan is billed by Apple and deleting your account does not cancel it: cancel it first in Settings › your name › Subscriptions." : ""}`}
                 </Text>
                 <Button
                   label={deleteStep === "deleting" ? "Deleting…" : "Delete my account for good"}

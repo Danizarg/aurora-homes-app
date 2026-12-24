@@ -23,8 +23,8 @@ type ServerOnly =
 export type ListingInsert = Omit<Tables["listings"]["Insert"], ServerOnly>;
 export type ListingRow = Row & { listing_images: Pick<ImageRow, "id" | "url" | "sort_order">[] | null };
 
-/** The database refuses a 16th photo (trigger listing_images_cap), so the app never offers more. */
-export const MAX_PHOTOS = 15;
+/** The most photos any plan allows. The database enforces the real limit for each plan (trigger listing_images_cap); the app offers what the signed-in plan allows. */
+export const MAX_PHOTOS = 40;
 
 const TERM = { short: "short_term", seasonal: "medium_term", long: "long_term" } as const;
 const DURATION: Record<string, Listing["rental_duration"]> = {

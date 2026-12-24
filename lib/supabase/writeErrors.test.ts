@@ -4,7 +4,7 @@ import { refusalMessage } from "./writeErrors.ts";
 
 test("a listing over the plan's limit says so, not that the connection is down", () => {
   const message = refusalMessage({ message: "listing_limit" });
-  assert.match(message!, /as many live homes/);
+  assert.match(message!, /as many live homes as your plan allows/);
   assert.doesNotMatch(message!, /connection/);
 });
 
@@ -18,8 +18,13 @@ test("other failures are left to the caller", () => {
   assert.equal(refusalMessage(null), null);
 });
 
-test("no message sends people off to buy anything", () => {
+test("no message sends people to the website to buy anything", () => {
   for (const code of ["listing_limit", "photo_limit", "content_rejected"]) {
-    assert.doesNotMatch(refusalMessage({ message: code })!, /zouza\.ai|website|upgrade|plan|price/i);
+    assert.doesNotMatch(refusalMessage({ message: code })!, /zouza\.ai|website|web site|online|stripe|http/i);
   }
+});
+
+test("limit messages point to the plan inside the app", () => {
+  assert.match(refusalMessage({ message: "listing_limit" })!, /Your plan/);
+  assert.match(refusalMessage({ message: "photo_limit" })!, /Your plan/);
 });

@@ -33,7 +33,8 @@ import { invalidateRemoteListings } from "../../lib/search/service";
 import type { AiGeneratedContent, Listing } from "../../types";
 import { isSupabaseConfigured } from "../../lib/supabase/client";
 import { createListingInSupabase, PhotoUploadError, uploadListingImages } from "../../lib/supabase/listings";
-import { MAX_PHOTOS } from "../../lib/supabase/listingRow";
+import { photoLimitFor } from "../../lib/billing/plans";
+import { usePlan } from "../../lib/billing/usePlan";
 import { deleteStoredPhotos, shrinkPhoto } from "../../lib/supabase/photos";
 import { zouzaPhotoUrls } from "../../lib/supabase/photoRules";
 import { useSession } from "../../lib/auth/session";
@@ -176,6 +177,8 @@ export default function AiListingBuilder() {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const session = useSession();
+  // The most photos this person's plan allows on one home (the database enforces it too).
+  const maxPhotos = photoLimitFor(usePlan().plan);
   // Publishing needs an account (anonymous publishing is off). Without Supabase settings the app
   // stays a local demo and publishes to the phone.
   const needsAccount = isSupabaseConfigured && session.status !== "signedIn";
@@ -185,7 +188,7 @@ export default function AiListingBuilder() {
   const { city, addressArea } = splitAddress(address);
 
   async function pickImages() {
-    const room = MAX_PHOTOS - images.length;
+    const room = maxPhotos - images.length;
     if (room <= 0 || preparing) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return;
@@ -201,7 +204,7 @@ export default function AiListingBuilder() {
     try {
       const shrunk: string[] = [];
       for (const a of result.assets.slice(0, room)) shrunk.push(await shrinkPhoto(a.uri, a.width, a.height));
-      setImages((prev) => [...prev, ...shrunk].slice(0, MAX_PHOTOS));
+      setImages((prev) => [...prev, ...shrunk].slice(0, maxPhotos));
     } finally {
       setPreparing(false);
     }

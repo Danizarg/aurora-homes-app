@@ -1,22 +1,24 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { router } from "expo-router";
+import { Button } from "../components/ui/Button";
 import { colors, spacing, typography } from "../constants/theme";
 import { Card } from "../components/ui/Card";
 import { Divider } from "../components/ui/Divider";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 
 /**
- * Pricing at launch (decided 2026-11-21): listing is free and Zouza takes no transaction fees.
- * Any paid plan sold inside the app must go through in-app purchase (App Store 3.1.1), so the
- * app mentions none until that exists.
+ * Pricing: searching and one live home are free, Zouza takes no transaction fees, and bigger plans
+ * are sold on the Your plan screen with in-app purchase (App Store 3.1.1). Nothing here may point
+ * at the website to buy.
  */
 export default function PricingScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Free to search. Free to list.</Text>
-        <Text style={styles.subtitle}>Searching, talking to Suzi, enquiring and listing your home are all free.</Text>
+        <Text style={styles.title}>Free to search. Your first home is free.</Text>
+        <Text style={styles.subtitle}>Searching, talking to Suzi and enquiring are free. So is listing your first home, with up to 15 photos.</Text>
 
         <View style={styles.plans}>
           <Card>
@@ -27,7 +29,10 @@ export default function PricingScreen() {
           <Card>
             <Text style={styles.planWho}>Owners</Text>
             <Text style={styles.planPrice}>Free</Text>
-            <Text style={styles.planBody}>Create, preview and publish your listing at no cost. No commission when you rent or sell.</Text>
+            <Text style={styles.planBody}>Create, preview and publish your first home at no cost. No commission when you rent or sell. Need more homes live? Choose a monthly plan.</Text>
+            <View style={{ marginTop: spacing.md }}>
+              <Button label="See plans" variant="outline" size="sm" onPress={() => router.push("/plans")} />
+            </View>
           </Card>
         </View>
 
