@@ -64,13 +64,11 @@ sparkles icon for Zouza or Suzi.
 
 Opening the app feels like exploring the planet with a personal agent:
 
-- **Earth intro** (`app/intro.tsx`, `components/globe/Globe.tsx`) — a cartoon 3D
-  globe rendered with raw WebGL through `expo-gl`: flat, bright colours painted from
-  NASA's Blue Marble by `scripts/earth-texture/build.py` (output
-  `assets/earth/earth-cartoon-4096.png`; rerun the script to redraw it), with stepped
-  shallow water, little trees, dunes and waves, soft toon light, flat white clouds from
-  NASA's cloud map (`assets/earth/earth-clouds-2048.jpg`) that cast shadows, a dark blue
-  outline, a glow of sky and sparkling stars in brand violet space. The planet turns for a few seconds, Suza asks aloud where in the
+- **Earth intro** (`app/intro.tsx`, `components/globe/Globe.tsx`) — a real 3D
+  globe rendered with raw WebGL through `expo-gl`: NASA's Blue Marble
+  (`assets/earth/earth-day-4096.jpg`) in a brighter, friendlier colour grade, lit softly
+  from one side, under NASA's cloud map (`assets/earth/earth-clouds-2048.jpg`), with a
+  blue haze at the edge, a glow of sky and sparkling stars in brand violet space. The planet turns for a few seconds, Suza asks aloud where in the
   world you're looking, and only once you answer — typed, tapped, spoken, or
   *Use my location* — does it turn and dolly in to that place (geocoded
   through Photon, `lib/geo/geocode.ts`); the native map then continues the

@@ -39,10 +39,10 @@ const LIGHT_DIR = [-0.45, 0.5, 0.75];
 const SPACE = [0.09, 0.063, 0.29] as const;
 
 /**
- * A cartoon Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
- * iOS, Android and the web): flat bright colours painted from NASA's Blue Marble
- * (scripts/earth-texture/build.py), soft toon light, puffy white clouds with
- * shadows, a dark blue outline and a glow of sky. The globe spins slowly, then
+ * A bright daytime Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
+ * iOS, Android and the web): NASA's Blue Marble with a friendlier colour grade, soft
+ * light from one side, NASA's cloud map drifting over it, a blue haze at the edge and
+ * a glow of sky in brand violet space. The globe spins slowly, then
  * yaws/pitches so the target faces the camera, then the camera dollies in until
  * the city fills the view — one continuous shot.
  */
@@ -121,7 +121,7 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised
     };
     // The painted Earth, and NASA's cloud map for the puffs. 4096 is the largest texture most
     // phones accept. The clouds wrap round, because they drift.
-    const texture = await loadTexture(require("../../assets/earth/earth-cartoon-4096.png"), [30, 166, 240, 255]);
+    const texture = await loadTexture(require("../../assets/earth/earth-day-4096.jpg"), [20, 70, 140, 255]);
     const cloudsTexture = await loadTexture(require("../../assets/earth/earth-clouds-2048.jpg"), [0, 0, 0, 255], gl.REPEAT);
 
     const width = gl.drawingBufferWidth;

@@ -30,37 +30,30 @@ uniform vec3 uCameraPos;
 varying vec3 vNormal;
 varying vec3 vWorldPos;
 varying vec2 vUv;
-
-// A cloud map turned into flat white shapes: 0 clear, 1 cloud, with a short soft edge.
-float puff(vec2 uv) {
-  return smoothstep(0.50, 0.58, texture2D(uClouds, vec2(uv.x + uCloudShift, uv.y)).r);
-}
-
 void main() {
   vec3 n = normalize(vNormal);
   vec3 v = normalize(uCameraPos - vWorldPos);
   float facing = max(dot(n, v), 0.0);
-  vec3 albedo = texture2D(uTexture, vUv).rgb;
-
-  // Toon light from the upper left, always the same, so the planet is bright from every side:
-  // two soft bands, and a small sheen like the shine on a sticker.
+  vec3 c = texture2D(uTexture, vUv).rgb;
+  // Friendly grade: brighter, a little more colour, seas a touch bluer.
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, 1.28);
+  c = pow(c, vec3(0.86)) * 1.06;
+  float water = smoothstep(0.02, 0.12, c.b - c.r);
+  c = mix(c, c * vec3(0.85, 1.12, 1.45) + vec3(0.02, 0.06, 0.12), water * 0.55);
+  // Gentle light from the upper left, a soft falloff and no dark side.
   float ndl = dot(n, normalize(uLightDir));
-  float lit = smoothstep(-0.10, 0.30, ndl);
-  vec3 color = albedo * mix(0.72, 1.0, lit);
-  color += vec3(smoothstep(0.62, 0.92, ndl) * 0.10);
-
-  // Clouds: flat white puffs, each throwing a pale blue-grey shadow a little way down and to the right.
-  float cloud = puff(vUv);
-  float shadow = puff(vUv + vec2(-0.004, 0.007)) * (1.0 - cloud);
-  color = mix(color, color * vec3(0.80, 0.86, 0.95), shadow * 0.9);
-  vec3 cloudColor = mix(vec3(0.84, 0.90, 1.0), vec3(1.0), lit);
-  color = mix(color, cloudColor, cloud);
-
-  // A thick dark-blue outline round the whole planet.
-  float edge = 1.0 - smoothstep(0.17, 0.30, facing);
-  color = mix(color, vec3(0.07, 0.24, 0.60), edge);
+  float lit = smoothstep(-0.55, 0.65, ndl);
+  vec3 color = c * mix(0.50, 1.08, lit);
+  // Soft clouds, as in the photo, only a little thinner.
+  float cloud = smoothstep(0.30, 0.95, texture2D(uClouds, vec2(vUv.x + uCloudShift, vUv.y)).r) * 0.80;
+  color = mix(color, vec3(1.0) * mix(0.84, 1.0, lit), cloud);
+  // A thin, soft blue haze at the edge.
+  float edge = 1.0 - facing;
+  color += vec3(0.28, 0.52, 0.95) * pow(edge, 3.2) * 0.75;
   gl_FragColor = vec4(color, 1.0);
-}`;
+}
+`;
 
 export const haloVertex = `
 attribute vec3 aPosition;
