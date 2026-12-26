@@ -27,22 +27,24 @@ const ZOOM_MS = 3200;
 const FOV_DEG = 34;
 /** The idle globe spans this fraction of the screen's narrower side, with space around it. */
 const GLOBE_SCREEN_FRACTION = 0.92;
-/** The side of the planet facing you at the start: the Americas, lit up at night. */
+/** The side of the planet facing you at the start: the Americas. */
 const OPENING_LNG = -78;
 /** How far up the planet moves under a panel, as a share of half the screen height. */
 const RAISE = 0.34;
 // Stop at country/region scale: the native map continues the fly-in from here.
-// The lights raster is 4096 wide and takes this magnification, but the albedo
-// behind it is 2048; at 2.6 its coastlines still read.
 const NEAR_DISTANCE = 2.6;
+/** Where the light comes from: up and to the left of the viewer, the same from every side of the planet. */
+const LIGHT_DIR = [-0.45, 0.5, 0.75];
+/** Space: the brand violet, deep. */
+const SPACE = [0.09, 0.063, 0.29] as const;
 
 /**
- * A real 3D Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
- * iOS, Android and the web), as it looks from orbit at night: NASA's Blue
- * Marble and cloud map barely lit, NASA's city lights in gold and a thin glow
- * of atmosphere all round. The globe spins slowly, then yaws/pitches so the
- * target faces the camera, then the camera dollies in until the city fills the
- * view — one continuous shot.
+ * A bright daytime Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
+ * iOS, Android and the web): NASA's Blue Marble with a friendlier colour grade, soft
+ * light from one side, NASA's cloud map drifting over it, a blue haze at the edge and
+ * a glow of sky in brand violet space. The globe spins slowly, then
+ * yaws/pitches so the target faces the camera, then the camera dollies in until
+ * the city fills the view — one continuous shot.
  */
 export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised, style }: GlobeProps) {
   const phaseRef = useRef<GlobePhase>(phase);
@@ -117,14 +119,10 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised
       }
       return tex;
     };
-    // NASA's Blue Marble for land and sea, its cloud map, and its night lights. 4096 is the
-    // largest texture most phones accept. The clouds wrap round, because they drift.
-    const texture = await loadTexture(require("../../assets/earth/earth-day-4096.jpg"), [9, 16, 34, 255]);
-    const lightsTexture = await loadTexture(require("../../assets/earth/earth-night-lights-4096.jpg"), [0, 0, 0, 255]);
+    // The painted Earth, and NASA's cloud map for the puffs. 4096 is the largest texture most
+    // phones accept. The clouds wrap round, because they drift.
+    const texture = await loadTexture(require("../../assets/earth/earth-day-4096.jpg"), [20, 70, 140, 255]);
     const cloudsTexture = await loadTexture(require("../../assets/earth/earth-clouds-2048.jpg"), [0, 0, 0, 255], gl.REPEAT);
-    // The glow taps have to land on the lights raster's own neighbouring texels, so this
-    // travels with the file above rather than sitting as a number inside the shader.
-    const lightsTexel = [1 / 4096, 1 / 2048];
 
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
@@ -194,8 +192,7 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised
       shown[9] = -lift * RAISE;
 
       gl.viewport(0, 0, width, height);
-      // Space, not navy: the planet should be the only lit thing on screen.
-      gl.clearColor(0, 0.001, 0.004, 1);
+      gl.clearColor(SPACE[0], SPACE[1], SPACE[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
 
@@ -229,13 +226,10 @@ export function Globe({ target, phase, onArrived, onReady, reducedMotion, raised
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.uniform1i(gl.getUniformLocation(globeProgram, "uTexture"), 0);
+      gl.uniform3fv(gl.getUniformLocation(globeProgram, "uLightDir"), new Float32Array(LIGHT_DIR));
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, lightsTexture);
-      gl.uniform1i(gl.getUniformLocation(globeProgram, "uLights"), 1);
-      gl.uniform2fv(gl.getUniformLocation(globeProgram, "uLightsTexel"), new Float32Array(lightsTexel));
-      gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, cloudsTexture);
-      gl.uniform1i(gl.getUniformLocation(globeProgram, "uClouds"), 2);
+      gl.uniform1i(gl.getUniformLocation(globeProgram, "uClouds"), 1);
       gl.uniform1f(gl.getUniformLocation(globeProgram, "uCloudShift"), reducedMotion ? 0 : (now / 600_000) % 1);
       const aPos = gl.getAttribLocation(globeProgram, "aPosition");
       const aUv = gl.getAttribLocation(globeProgram, "aUv");
@@ -293,5 +287,5 @@ function loadWebImage(uri: string): Promise<HTMLImageElement> {
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: "#04050d" },
+  wrap: { flex: 1, backgroundColor: "#17104A" },
 });

@@ -503,7 +503,7 @@ export default function IntroScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#04050d" },
+  screen: { flex: 1, backgroundColor: "#17104A" },
   /** Must match the expo-splash-screen backgroundColor in app.json. */
   veil: { backgroundColor: "#FAF9FC" },
   status: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center" },
