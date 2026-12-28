@@ -9,7 +9,8 @@ import { Calendar, type DateRange } from "./Calendar";
 import { blockedDaysFrom, bookingCopy, bookingKindFor, describeBooking, earliestDate, formatDay, nightsBetween } from "../../lib/booking/dates";
 import { useSession } from "../../lib/auth/session";
 import { fetchBusyRanges, openConversation, requestViewing, sendMessage } from "../../lib/supabase/social";
-import { formatMoney, priceParts } from "../../lib/listings/presentation";
+import { useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
 import { haptic } from "../../lib/ui/haptics";
 import type { BookingRequest, Listing } from "../../types";
 
@@ -27,6 +28,8 @@ interface BookingSheetProps {
  * range; rentals pick a move-in day; sales pick a viewing day.
  */
 export function BookingSheet({ listing, visible, onClose, onSubmitted }: BookingSheetProps) {
+  const t = useT();
+  const format = useFormat();
   const kind = bookingKindFor(listing);
   const copy = bookingCopy[kind];
   const [range, setRange] = useState<DateRange>({});
@@ -56,14 +59,13 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
 
   const complete = kind === "stay" ? !!range.start && !!range.end : !!range.start;
   const nights = range.start && range.end ? nightsBetween(range.start, range.end) : 0;
-  const { amount, unit } = priceParts(listing);
   const monthly = listing.price_monthly ?? 0;
   const stayEstimate = kind === "stay" && nights > 0 ? Math.round((monthly / 30) * nights) : null;
 
   function summary() {
     if (!range.start) return copy.title;
-    if (kind === "stay") return range.end ? `${formatDay(range.start)} – ${formatDay(range.end)} · ${nights} ${nights === 1 ? "night" : "nights"}` : `${formatDay(range.start)} – select check-out`;
-    return formatDay(range.start, true);
+    if (kind === "stay") return range.end ? `${formatDay(range.start, format)} – ${formatDay(range.end, format)} · ${format.count("count.nights", nights)}` : t("booking.checkout", { date: formatDay(range.start, format) });
+    return formatDay(range.start, format, true);
   }
 
   async function submit() {
@@ -84,10 +86,8 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
     const booking = sent.data;
     const intro =
       kind === "stay"
-        ? `Hi! I'd like to book ${listing.title} for ${guests} ${guests === 1 ? "guest" : "guests"}, ${describeBooking(booking)}.`
-        : kind === "move_in"
-          ? `Hi! I'd like to move into ${listing.title} on ${formatDay(range.start, true)}.`
-          : `Hi! I'd like to view ${listing.title} on ${formatDay(range.start, true)}. Which time suits you?`;
+        ? t("booking.message.stay", { title: listing.title, guests: format.count("count.guests", guests), dates: describeBooking(booking, t, format) })
+        : t(`booking.message.${kind}`, { title: listing.title, date: formatDay(range.start, format, true) });
     // The request is in; the chat message is a courtesy on top of it.
     const thread = await openConversation(me, listing);
     if (thread.ok) await sendMessage(me, thread.data, note.trim() ? `${intro}\n\n${note.trim()}` : intro);
@@ -115,15 +115,15 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
           {kind === "stay" ? (
             <View style={styles.row}>
               <View>
-                <Text style={styles.rowTitle}>Guests</Text>
-                <Text style={styles.rowBody}>{listing.bedrooms * 2} max</Text>
+                <Text style={styles.rowTitle}>{t("booking.guests")}</Text>
+                <Text style={styles.rowBody}>{t("booking.guests.max", { n: format.number(listing.bedrooms * 2) })}</Text>
               </View>
               <View style={styles.stepper}>
-                <Pressable onPress={() => setGuests((g) => Math.max(1, g - 1))} style={[styles.stepButton, guests === 1 && styles.stepDisabled]} disabled={guests === 1}>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("app.less", { what: t("booking.guests") })} hitSlop={6} onPress={() => setGuests((g) => Math.max(1, g - 1))} style={[styles.stepButton, guests === 1 && styles.stepDisabled]} disabled={guests === 1}>
                   <Ionicons name="remove" size={18} color={colors.textSecondary} />
                 </Pressable>
-                <Text style={styles.stepValue}>{guests}</Text>
-                <Pressable onPress={() => setGuests((g) => Math.min(listing.bedrooms * 2, g + 1))} style={styles.stepButton}>
+                <Text style={styles.stepValue}>{format.number(guests)}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t("app.more", { what: t("booking.guests") })} hitSlop={6} onPress={() => setGuests((g) => Math.min(listing.bedrooms * 2, g + 1))} style={styles.stepButton}>
                   <Ionicons name="add" size={18} color={colors.textSecondary} />
                 </Pressable>
               </View>
@@ -132,7 +132,7 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
 
           <TextInput
             style={styles.note}
-            placeholder={kind === "viewing" ? "Preferred time, questions for the owner…" : "Anything the owner should know?"}
+            placeholder={t(kind === "viewing" ? "booking.note.viewing" : "booking.note")}
             placeholderTextColor={colors.textTertiary}
             value={note}
             onChangeText={setNote}
@@ -143,9 +143,9 @@ export function BookingSheet({ listing, visible, onClose, onSubmitted }: Booking
         <View style={styles.footer}>
           <View style={{ flex: 1 }}>
             <Text style={styles.footerPrice}>
-              <Text style={styles.footerAmount}>{amount}</Text>
-              {unit ? <Text style={styles.footerUnit}> {unit}</Text> : null}
-              {stayEstimate ? <Text style={styles.footerUnit}> · ≈ {formatMoney(stayEstimate)} total</Text> : null}
+              <Text style={styles.footerAmount}>{format.listingPrice(listing)}</Text>
+              {kind === "viewing" ? null : <Text style={styles.footerUnit}> {t("wiz.price.perMonth")}</Text>}
+              {stayEstimate ? <Text style={styles.footerUnit}> · {t("booking.total", { price: format.price(stayEstimate, listing.currency) })}</Text> : null}
             </Text>
             <Text style={styles.footerDates} numberOfLines={1}>{summary()}</Text>
           </View>

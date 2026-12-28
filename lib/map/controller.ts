@@ -1,7 +1,7 @@
 import type { GeoBounds, GeoPoint } from "../../types/search";
 
 /**
- * The map screen registers itself here so Suza's actions (and the search
+ * The map screen registers itself here so Zouza's actions (and the search
  * bar) can move the camera without reaching into component refs. When no
  * map is mounted (list mode, web) the calls are no-ops and the store still
  * carries the intent, so the map catches up when it mounts.

@@ -1,5 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { nearby } from "./around";
 import { distanceKm, type GeoPoint } from "./distance";
+import type { NearbyCategory } from "./nearby";
 
 export type PlaceCategory =
   | "supermarket"
@@ -13,22 +15,20 @@ export type PlaceCategory =
 
 export interface NearbyPlace {
   id: string;
+  /** "" when the map has none; screens then say what kind of place it is (placeName in components/map/placeText.ts). */
   name: string;
   category: PlaceCategory;
   km: number;
   point: GeoPoint;
 }
 
-export const categoryLabel: Record<PlaceCategory, string> = {
-  supermarket: "Supermarkets",
-  shopping: "Shops",
-  food: "Cafés & restaurants",
-  health: "Pharmacies & health",
-  transport: "Transport",
-  beach: "Beaches",
-  education: "Schools",
-  leisure: "Parks & gyms",
-};
+/** Places around one home, and the categories that could not be looked up (never "there are none"). */
+export interface NearbyPlaces {
+  places: NearbyPlace[];
+  unchecked: PlaceCategory[];
+}
+
+export const PLACE_CATEGORIES: PlaceCategory[] = ["supermarket", "shopping", "food", "health", "transport", "beach", "education", "leisure"];
 
 const USER_AGENT = "Zouza/1.0 (https://zouza.ai)";
 const TIMEOUT_MS = 10_000;
@@ -60,14 +60,6 @@ function categorise(key: string | undefined, value: string | undefined): PlaceCa
   return null;
 }
 
-function defaultName(category: PlaceCategory, key?: string, value?: string) {
-  if (key === "highway") return "Bus stop";
-  if (key === "railway") return "Train station";
-  if (value === "beach") return "Beach";
-  if (value === "park") return "Park";
-  return categoryLabel[category].replace(/s$/, "");
-}
-
 async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -80,23 +72,47 @@ async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   }
 }
 
-// ------------------------------------------------------------ Photon (primary)
-// komoot's Photon: OpenStreetMap data, no key, answers a radius-bounded
-// reverse lookup with tag filters in ~200 ms. Three requests keep the mix
-// balanced (daily needs / food / transport & leisure).
+// ------------------------------------------------------------ zouza.ai (primary)
+// The website looks places up once and keeps the answer for everybody.
+
+const fromCategory: Record<NearbyCategory, PlaceCategory> = {
+  school: "education", supermarket: "supermarket", park: "leisure", transit: "transport", healthcare: "health", food: "food", beach: "beach",
+};
+const SHARED_CATEGORIES = Object.keys(fromCategory) as NearbyCategory[];
+/** The website looks 5 km out; past this a place isn't "nearby" on a listing page. */
+const LIST_RADIUS_KM = 3;
+
+/** null when the website couldn't answer at all. */
+async function fromWebsite(point: GeoPoint): Promise<NearbyPlaces | null> {
+  const { home } = await nearby.placesAround([{ id: "home", ...point }], SHARED_CATEGORIES);
+  const unchecked = SHARED_CATEGORIES.filter((c) => !home[c]);
+  if (unchecked.length === SHARED_CATEGORIES.length) return null;
+  const places = SHARED_CATEGORIES.flatMap((c) =>
+    (home[c] ?? [])
+      .filter((p) => p.km <= LIST_RADIUS_KM)
+      .map((p) => ({ ...p, category: fromCategory[c] }))
+  );
+  return { places, unchecked: unchecked.map((c) => fromCategory[c]) };
+}
+
+// ------------------------------------------------------------ Photon (fallback)
+// komoot's Photon, asked directly for one opened listing when the website can't
+// answer. It is a shared free service that throttles: never use it for a search
+// over many homes. Three requests keep the mix balanced (daily needs / food /
+// transport & leisure).
 
 interface PhotonFeature {
   geometry: { coordinates: [number, number] };
   properties: { osm_id?: number; osm_type?: string; osm_key?: string; osm_value?: string; name?: string };
 }
 
-const photonGroups: { tags: string[]; radiusKm: number; limit: number }[] = [
-  { tags: ["shop:supermarket", "shop:convenience", "shop:greengrocer", "shop:bakery", "shop:mall", "shop:department_store", "amenity:pharmacy", "amenity:hospital", "amenity:clinic", "amenity:school"], radiusKm: 1.5, limit: 30 },
-  { tags: ["amenity:restaurant", "amenity:cafe", "amenity:bar"], radiusKm: 1.2, limit: 15 },
-  { tags: ["highway:bus_stop", "railway:station", "amenity:bus_station", "natural:beach", "leisure:park", "leisure:fitness_centre", "leisure:sports_centre"], radiusKm: 3, limit: 30 },
+const photonGroups: { covers: PlaceCategory[]; tags: string[]; radiusKm: number; limit: number }[] = [
+  { covers: ["supermarket", "shopping", "health", "education"], tags: ["shop:supermarket", "shop:convenience", "shop:greengrocer", "shop:bakery", "shop:mall", "shop:department_store", "amenity:pharmacy", "amenity:hospital", "amenity:clinic", "amenity:school"], radiusKm: 1.5, limit: 30 },
+  { covers: ["food"], tags: ["amenity:restaurant", "amenity:cafe", "amenity:bar"], radiusKm: 1.2, limit: 15 },
+  { covers: ["transport", "beach", "leisure"], tags: ["highway:bus_stop", "railway:station", "amenity:bus_station", "natural:beach", "leisure:park", "leisure:fitness_centre", "leisure:sports_centre"], radiusKm: 3, limit: 30 },
 ];
 
-async function fromPhoton(point: GeoPoint): Promise<NearbyPlace[]> {
+async function fromPhoton(point: GeoPoint): Promise<NearbyPlaces> {
   const results = await Promise.allSettled(
     photonGroups.map((g) => {
       const tags = g.tags.map((t) => `osm_tag=${encodeURIComponent(t)}`).join("&");
@@ -116,17 +132,17 @@ async function fromPhoton(point: GeoPoint): Promise<NearbyPlace[]> {
       const [lng, lat] = f.geometry.coordinates;
       places.push({
         id: `${osm_type ?? "x"}/${osm_id ?? `${lat},${lng}`}`,
-        name: name ?? defaultName(category, osm_key, osm_value),
+        name: name ?? "",
         category,
         point: { lat, lng },
         km: distanceKm(point, { lat, lng }),
       });
     }
   }
-  return places;
+  return { places, unchecked: photonGroups.filter((_, i) => results[i].status === "rejected").flatMap((g) => g.covers) };
 }
 
-// ------------------------------------------------------------ Overpass (fallback)
+// ------------------------------------------------------------ Overpass (last resort)
 
 interface OverpassElement {
   type: "node" | "way" | "relation";
@@ -158,17 +174,19 @@ function overpassQuery({ lat, lng }: GeoPoint) {
 out center 80;`;
 }
 
-async function fromOverpass(point: GeoPoint): Promise<NearbyPlace[]> {
+async function fromOverpass(point: GeoPoint): Promise<NearbyPlaces> {
   const query = overpassQuery(point);
   let elements: OverpassElement[] | null = null;
   for (const endpoint of OVERPASS_ENDPOINTS) {
     try {
-      const json = await fetchJson<{ elements?: OverpassElement[] }>(endpoint, {
+      const json = await fetchJson<{ elements?: OverpassElement[]; remark?: string }>(endpoint, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `data=${encodeURIComponent(query)}`,
       });
-      elements = json.elements ?? [];
+      // A query that ran out of time still answers 200, with part of the places and a remark.
+      if (json.remark || !json.elements) throw new Error(json.remark ?? "no elements");
+      elements = json.elements;
       break;
     } catch {
       // next mirror
@@ -176,7 +194,7 @@ async function fromOverpass(point: GeoPoint): Promise<NearbyPlace[]> {
   }
   if (!elements) throw new Error("Overpass unavailable");
 
-  return elements
+  const places = elements
     .map((el) => {
       const tags = el.tags ?? {};
       const entry = Object.entries(tags).find(([k, v]) => categorise(k, v));
@@ -186,13 +204,14 @@ async function fromOverpass(point: GeoPoint): Promise<NearbyPlace[]> {
       const category = categorise(entry[0], entry[1])!;
       return {
         id: `${el.type}/${el.id}`,
-        name: tags.name ?? tags["name:en"] ?? defaultName(category, entry[0], entry[1]),
+        name: tags.name ?? tags["name:en"] ?? "",
         category,
         point: { lat, lng: lon },
         km: distanceKm(point, { lat, lng: lon }),
       };
     })
     .filter((p): p is NearbyPlace => !!p);
+  return { places, unchecked: [] };
 }
 
 // ------------------------------------------------------------ merge + cache
@@ -202,7 +221,8 @@ function tidy(places: NearbyPlace[]): NearbyPlace[] {
   const seen = new Set<string>();
   const out: NearbyPlace[] = [];
   for (const p of [...places].sort((a, b) => a.km - b.km)) {
-    const key = `${p.category}:${p.name.toLowerCase()}`;
+    // Two unnamed bus stops are two places; two entries with one name are one place.
+    const key = p.name ? `${p.category}:${p.name.toLowerCase()}` : p.id;
     if (seen.has(key)) continue;
     const cap = p.category === "transport" ? PER_CATEGORY_TRANSPORT : PER_CATEGORY;
     const count = perCategory.get(p.category) ?? 0;
@@ -214,10 +234,10 @@ function tidy(places: NearbyPlace[]): NearbyPlace[] {
   return out;
 }
 
-const memory = new Map<string, NearbyPlace[]>();
+const memory = new Map<string, NearbyPlaces>();
 
 function cacheKey(point: GeoPoint) {
-  return `zouza.places.${point.lat.toFixed(4)},${point.lng.toFixed(4)}`;
+  return `zouza.places.v2.${point.lat.toFixed(4)},${point.lng.toFixed(4)}`;
 }
 
 async function readCache(key: string): Promise<NearbyPlace[] | null> {
@@ -240,36 +260,34 @@ async function writeCache(key: string, places: NearbyPlace[]) {
 }
 
 /**
- * Places around a point: supermarkets, shops, cafés, pharmacies, schools,
- * transport, beaches, parks. Photon first, Overpass as a fallback, and a
- * week-long on-device cache so a listing opened once works instantly and
- * offline. Throws only when every source fails so the UI can offer a retry.
+ * Places around one opened listing: supermarkets, cafés, healthcare, schools, transport,
+ * beaches, parks. The website's shared answer first, then OpenStreetMap services directly,
+ * and a week-long on-device cache so a listing opened once works instantly and offline.
+ * Throws only when every source fails so the UI can offer a retry; categories that failed
+ * on their own are named in `unchecked`, and such an answer isn't kept.
  */
-export async function fetchNearbyPlaces(point: GeoPoint): Promise<NearbyPlace[]> {
+export async function fetchNearbyPlaces(point: GeoPoint): Promise<NearbyPlaces> {
   const key = cacheKey(point);
   const inMemory = memory.get(key);
   if (inMemory) return inMemory;
 
   const cached = await readCache(key);
   if (cached) {
-    memory.set(key, cached);
-    return cached;
+    const kept = { places: cached, unchecked: [] };
+    memory.set(key, kept);
+    return kept;
   }
 
-  let places: NearbyPlace[] | null = null;
-  try {
-    places = await fromPhoton(point);
-  } catch {
-    try {
-      places = await fromOverpass(point);
-    } catch {
-      places = null;
-    }
-  }
-  if (!places) throw new Error("Nearby places couldn’t be loaded right now. Check your connection and try again.");
+  const found =
+    (await fromWebsite(point).catch(() => null)) ??
+    (await fromPhoton(point).catch(() => null)) ??
+    (await fromOverpass(point).catch(() => null));
+  if (!found) throw new Error("nearby.failed");
 
-  const result = tidy(places);
-  memory.set(key, result);
-  void writeCache(key, result);
+  const result = { places: tidy(found.places), unchecked: found.unchecked };
+  if (result.unchecked.length === 0) {
+    memory.set(key, result);
+    void writeCache(key, result.places);
+  }
   return result;
 }

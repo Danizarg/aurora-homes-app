@@ -6,13 +6,15 @@ import { Button } from "../../components/ui/Button";
 import { TextField } from "../../components/ui/TextField";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { updatePassword } from "../../lib/auth/service";
-import { authErrorMessage } from "../../lib/auth/errors";
+import { authErrorKey } from "../../lib/auth/errors";
+import { useT } from "../../lib/i18n/native";
 import { checkNewPassword } from "../../lib/auth/validate";
 import { useSession } from "../../lib/auth/session";
 import { useLeaveAuth } from "../../lib/auth/useLeaveAuth";
 
 /** Opened by a password-reset link (app/auth/callback has already signed the person in). */
 export default function ResetPasswordScreen() {
+  const t = useT();
   const session = useSession();
   const leave = useLeaveAuth();
   const [password, setPassword] = useState("");
@@ -29,7 +31,7 @@ export default function ResetPasswordScreen() {
     try {
       const r = await updatePassword(password);
       if (r.ok) setDone(true);
-      else setError(authErrorMessage(r.code));
+      else setError(authErrorKey(r.code));
     } finally {
       setLoading(false);
     }
@@ -37,24 +39,24 @@ export default function ResetPasswordScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Set a new password" leading="close" onLeading={leave} />
+      <ScreenHeader title={t("account.reset.title")} leading="close" onLeading={leave} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         {done ? (
           <>
-            <Text style={styles.success}>Your password is changed.</Text>
-            <Button label="Continue" onPress={leave} style={{ marginTop: spacing.lg }} />
+            <Text style={styles.success}>{t("account.reset.done")}</Text>
+            <Button label={t("common.continue")} onPress={leave} style={{ marginTop: spacing.lg }} />
           </>
         ) : session.status === "signedOut" ? (
           <>
-            <Text style={styles.body}>Open the reset link from your email again.</Text>
-            <Button label="Back to Zouza" onPress={leave} style={{ marginTop: spacing.lg }} />
+            <Text style={styles.body}>{t("account.reset.openLink")}</Text>
+            <Button label={t("app.backToZouza")} onPress={leave} style={{ marginTop: spacing.lg }} />
           </>
         ) : (
           <>
-            <TextField label="New password" value={password} onChangeText={setPassword} secureTextEntry placeholder="At least 8 characters" helper="At least 8 characters" />
-            <TextField label="Repeat new password" value={confirm} onChangeText={setConfirm} secureTextEntry placeholder="••••••••" />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button label="Save new password" loading={loading} disabled={session.status === "loading"} onPress={handleSave} style={{ marginTop: spacing.md }} />
+            <TextField label={t("account.reset.new")} value={password} onChangeText={setPassword} secureTextEntry placeholder={t("account.password.rule")} helper={t("account.password.rule")} />
+            <TextField label={t("account.reset.repeat")} value={confirm} onChangeText={setConfirm} secureTextEntry placeholder="••••••••" />
+            {error ? <Text style={styles.error}>{t(error)}</Text> : null}
+            <Button label={t("account.reset.save")} loading={loading} disabled={session.status === "loading"} onPress={handleSave} style={{ marginTop: spacing.md }} />
           </>
         )}
       </ScrollView>

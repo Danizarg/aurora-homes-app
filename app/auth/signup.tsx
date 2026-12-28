@@ -7,11 +7,14 @@ import { Button } from "../../components/ui/Button";
 import { TextField } from "../../components/ui/TextField";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { resendConfirmation, signUp } from "../../lib/auth/service";
-import { authErrorMessage } from "../../lib/auth/errors";
+import { authErrorKey } from "../../lib/auth/errors";
+import { useT } from "../../lib/i18n/native";
+import { Sentence } from "../../components/ui/Sentence";
 import { checkSignup, normalizeEmail } from "../../lib/auth/validate";
 import { useLeaveAuth } from "../../lib/auth/useLeaveAuth";
 
 export default function SignupScreen() {
+  const t = useT();
   const leave = useLeaveAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -27,7 +30,7 @@ export default function SignupScreen() {
     setError(null);
     try {
       const result = await signUp(fullName, email, password);
-      if (!result.ok) setError(authErrorMessage(result.code));
+      if (!result.ok) setError(authErrorKey(result.code));
       else if (result.needsConfirmation) setSentTo(normalizeEmail(email));
       else leave();
     } finally {
@@ -39,30 +42,36 @@ export default function SignupScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Finish signing up" leading="back" />
+      <ScreenHeader title={t("account.signup.title")} leading="back" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
-        <TextField label="Full name" value={fullName} onChangeText={setFullName} autoComplete="name" textContentType="name" placeholder="Jane Owner" />
-        <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder="you@example.com" helper="We'll email you listing enquiries and viewing confirmations." />
-        <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" textContentType="newPassword" placeholder="At least 8 characters" helper="At least 8 characters" />
+        <TextField label={t("account.name")} value={fullName} onChangeText={setFullName} autoComplete="name" textContentType="name" placeholder={t("account.name.placeholder")} />
+        <TextField label={t("account.email")} value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder={t("account.email.placeholder")} helper={t("account.signup.emailHelp")} />
+        <TextField label={t("account.password")} value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" textContentType="newPassword" placeholder={t("account.password.rule")} helper={t("account.password.rule")} />
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? <Text style={styles.error}>{t(error)}</Text> : null}
 
         <Text style={styles.terms}>
-          By selecting Agree and continue, I agree to Zouza’s{" "}
-          <Text style={styles.termsLink} accessibilityRole="link" onPress={() => router.push("/legal/terms")}>
-            Terms of Service
-          </Text>{" "}
-          and acknowledge the{" "}
-          <Text style={styles.termsLink} accessibilityRole="link" onPress={() => router.push("/legal/privacy")}>
-            Privacy Policy
-          </Text>
-          .
+          <Sentence
+            text={t("account.signup.terms")}
+            parts={{
+              terms: (
+                <Text style={styles.termsLink} accessibilityRole="link" onPress={() => router.push("/legal/terms")}>
+                  {t("account.signup.terms.link")}
+                </Text>
+              ),
+              privacy: (
+                <Text style={styles.termsLink} accessibilityRole="link" onPress={() => router.push("/legal/privacy")}>
+                  {t("account.signup.privacy.link")}
+                </Text>
+              ),
+            }}
+          />
         </Text>
 
-        <Button label="Agree and continue" loading={loading} onPress={handleSignup} style={{ marginTop: spacing.md }} />
+        <Button label={t("account.signup.agree")} loading={loading} onPress={handleSignup} style={{ marginTop: spacing.md }} />
 
         <Pressable onPress={() => router.replace("/auth/login")} style={{ marginTop: spacing.lg, alignSelf: "center" }}>
-          <Text style={styles.link}>Already have an account? Log in</Text>
+          <Text style={styles.link}>{t("account.signup.have")}</Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -71,6 +80,7 @@ export default function SignupScreen() {
 
 /** Shown after sign-up while the confirmation email is on its way. Its link opens app/auth/callback. */
 function CheckEmail({ email }: { email: string }) {
+  const t = useT();
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -79,7 +89,7 @@ function CheckEmail({ email }: { email: string }) {
     setNote(null);
     try {
       const r = await resendConfirmation(email);
-      setNote(r.ok ? "Sent." : authErrorMessage(r.code));
+      setNote(r.ok ? "account.sent" : authErrorKey(r.code));
     } finally {
       setSending(false);
     }
@@ -87,14 +97,14 @@ function CheckEmail({ email }: { email: string }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Check your email" leading="back" />
+      <ScreenHeader title={t("account.check")} leading="back" />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.heading}>Check your email</Text>
-        <Text style={styles.body}>We sent a link to {email}. Open it on this iPhone to finish signing up.</Text>
-        <Button label="Resend email" variant="outline" loading={sending} onPress={handleResend} style={{ marginTop: spacing.lg }} />
-        {note ? <Text style={styles.note}>{note}</Text> : null}
+        <Text style={styles.heading}>{t("account.check")}</Text>
+        <Text style={styles.body}>{t("account.check.body", { email })}</Text>
+        <Button label={t("account.check.resend")} variant="outline" loading={sending} onPress={handleResend} style={{ marginTop: spacing.lg }} />
+        {note ? <Text style={styles.note}>{t(note)}</Text> : null}
         <Pressable onPress={() => router.replace("/auth/login")} style={{ marginTop: spacing.lg, alignSelf: "center" }}>
-          <Text style={styles.link}>Back to log in</Text>
+          <Text style={styles.link}>{t("account.backToLogin")}</Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>

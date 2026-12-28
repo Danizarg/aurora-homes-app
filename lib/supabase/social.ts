@@ -1,6 +1,7 @@
 // Messages, viewing requests, reports and blocks: everything one person sends another. The database
 // rules (website repo, supabase/migrations 0005-0010) decide who may read and write what; this file
 // only asks. Reads throw when the database can't be reached, writes answer with a result.
+import { t } from "../i18n/native";
 import { supabase } from "./client";
 import {
   isUuid, otherParticipant, toBooking, toConversation, toMessage,
@@ -10,10 +11,8 @@ import type { BookingKind, BookingRequest, BookingStatus, Conversation, Message 
 
 export type Result<T> = { ok: true; data: T } | { ok: false; message: string };
 
-const OFFLINE = "Accounts aren't available right now. Please try again later.";
-
 function failure(error: { message?: string } | null, fallback: string): { ok: false; message: string } {
-  if (error?.message?.includes("content_rejected")) return { ok: false, message: "That contains words we don't allow on Zouza." };
+  if (error?.message?.includes("content_rejected")) return { ok: false, message: t("error.wording") };
   return { ok: false, message: fallback };
 }
 
@@ -83,19 +82,19 @@ export async function markRead(conversationId: string): Promise<void> {
 }
 
 export async function sendMessage(me: string, conversationId: string, text: string): Promise<Result<Message>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { data, error } = await supabase
     .from("messages")
     .insert({ conversation_id: conversationId, sender_id: me, sender_kind: "user", body: text })
     .select("*")
     .single();
-  if (error || !data) return failure(error, "Your message wasn't sent. Check your connection and try again.");
+  if (error || !data) return failure(error, t("error.notSent"));
   return { ok: true, data: toMessage(data, me) };
 }
 
 /** The thread between you and a home's owner, started if there isn't one yet. */
 export async function openConversation(me: string, listing: { id: string; owner_id: string }): Promise<Result<string>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const find = () => supabase!.from("conversations").select("id").eq("listing_id", listing.id).eq("seeker_id", me).maybeSingle();
   const existing = await find();
   if (existing.data) return { ok: true, data: existing.data.id };
@@ -108,7 +107,7 @@ export async function openConversation(me: string, listing: { id: string; owner_
   // Two taps can race; the second finds the thread the first one made.
   const again = await find();
   if (again.data) return { ok: true, data: again.data.id };
-  return failure(error, "This owner can't be messaged right now.");
+  return failure(error, t("error.ownerUnavailable"));
 }
 
 /** New messages from the other person, as they arrive. Returns the way to stop listening. */
@@ -131,7 +130,7 @@ export async function requestViewing(
   listing: { id: string; title: string },
   input: { kind: BookingKind; start: string; end?: string; guests?: number; note?: string },
 ): Promise<Result<BookingRequest>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { data, error } = await supabase
     .from("viewing_requests")
     .insert({
@@ -145,7 +144,7 @@ export async function requestViewing(
     })
     .select("*")
     .single();
-  if (error || !data) return failure(error, "Your request wasn't sent. Check your connection and try again.");
+  if (error || !data) return failure(error, t("error.notSent"));
   return { ok: true, data: toBooking(data, listing.title) };
 }
 
@@ -160,9 +159,9 @@ export async function fetchRequests(me: string): Promise<{ made: BookingRequest[
 }
 
 export async function setRequestStatus(id: string, status: Exclude<BookingStatus, "pending">): Promise<Result<null>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { error } = await supabase.from("viewing_requests").update({ status }).eq("id", id);
-  return error ? failure(error, "That didn't save. Check your connection and try again.") : { ok: true, data: null };
+  return error ? failure(error, t("error.offline")) : { ok: true, data: null };
 }
 
 /** Nights already taken by confirmed stays and move-ins: dates only, no names. */
@@ -178,7 +177,7 @@ export type ReportTarget = "listing" | "user" | "message" | "review";
 export type ReportReason = "spam" | "scam" | "offensive" | "inappropriate_photos" | "wrong_info" | "other";
 
 export async function fileReport(me: string, report: { type: ReportTarget; id: string; reason: ReportReason; details?: string }): Promise<Result<null>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { error } = await supabase.from("reports").insert({
     reporter_id: me,
     target_type: report.type,
@@ -186,15 +185,15 @@ export async function fileReport(me: string, report: { type: ReportTarget; id: s
     reason: report.reason,
     details: report.details?.slice(0, 2000) || null,
   });
-  return error ? failure(error, "Your report wasn't sent. Please write to info@zouza.ai.") : { ok: true, data: null };
+  return error ? failure(error, t("error.notSent")) : { ok: true, data: null };
 }
 
 /** Hides each of you from the other: homes, messages and reviews, both ways. */
 export async function blockUser(me: string, userId: string): Promise<Result<null>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { error } = await supabase.from("blocks").insert({ blocker_id: me, blocked_id: userId });
   // Blocking someone twice is not a problem.
-  if (error && error.code !== "23505") return failure(error, "That didn't work. Check your connection and try again.");
+  if (error && error.code !== "23505") return failure(error, t("verify.error.generic"));
   return { ok: true, data: null };
 }
 
@@ -206,7 +205,7 @@ export async function fetchBlocked(me: string): Promise<{ id: string; name: stri
 }
 
 export async function unblockUser(me: string, userId: string): Promise<Result<null>> {
-  if (!supabase) return { ok: false, message: OFFLINE };
+  if (!supabase) return { ok: false, message: t("account.error.network") };
   const { error } = await supabase.from("blocks").delete().eq("blocker_id", me).eq("blocked_id", userId);
-  return error ? failure(error, "That didn't work. Check your connection and try again.") : { ok: true, data: null };
+  return error ? failure(error, t("verify.error.generic")) : { ok: true, data: null };
 }

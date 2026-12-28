@@ -1,4 +1,6 @@
 import type { BookingKind, BookingRequest, Listing } from "../../types";
+import { t as currentT, type Translate } from "../i18n/native";
+import { currentFormat, type Format } from "../i18n/useFormat";
 
 /** YYYY-MM-DD in local time. */
 export function toIsoDate(date: Date) {
@@ -24,8 +26,8 @@ export function startOfToday() {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
-export function formatDay(iso: string, withYear = false) {
-  return fromIsoDate(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: withYear ? "numeric" : undefined });
+export function formatDay(iso: string, format: Format, withYear = false) {
+  return format.date(fromIsoDate(iso), { day: "numeric", month: "short", year: withYear ? "numeric" : undefined });
 }
 
 export function nightsBetween(startIso: string, endIso: string) {
@@ -39,11 +41,19 @@ export function bookingKindFor(listing: Pick<Listing, "mode">): BookingKind {
   return "move_in";
 }
 
-export const bookingCopy: Record<BookingKind, { title: string; cta: string; hint: string }> = {
-  stay: { title: "Select dates", cta: "Request to book", hint: "Minimum stay applies. The owner confirms within 24 hours." },
-  move_in: { title: "Choose a move-in date", cta: "Request move-in", hint: "Pick the day you would like the tenancy to start." },
-  viewing: { title: "Request a viewing", cta: "Request viewing", hint: "Pick a day; the owner suggests a time in the chat." },
-};
+const copy = (kind: BookingKind) => ({
+  get title() {
+    return currentT(`booking.${kind}.title`);
+  },
+  get cta() {
+    return currentT(`booking.${kind}.cta`);
+  },
+  get hint() {
+    return currentT(`booking.${kind}.hint`);
+  },
+});
+/** Read while rendering: each text is in the language chosen at that moment. */
+export const bookingCopy = { stay: copy("stay"), move_in: copy("move_in"), viewing: copy("viewing") };
 
 /** Every ISO day covered by a non-declined booking, so the calendar can block it. */
 export function blockedDaysFrom(bookings: BookingRequest[], listingId: string): Set<string> {
@@ -68,8 +78,7 @@ export function earliestDate(listing: Pick<Listing, "available_from">) {
   return Number.isNaN(from.getTime()) || from < today ? today : from;
 }
 
-export function describeBooking(b: BookingRequest) {
-  if (b.kind === "stay" && b.end_date) return `${formatDay(b.start_date)} – ${formatDay(b.end_date, true)}`;
-  if (b.kind === "move_in") return `Move in ${formatDay(b.start_date, true)}`;
-  return `Viewing on ${formatDay(b.start_date, true)}`;
+export function describeBooking(b: BookingRequest, t: Translate = currentT, format: Format = currentFormat()) {
+  if (b.kind === "stay" && b.end_date) return `${formatDay(b.start_date, format)} – ${formatDay(b.end_date, format, true)}`;
+  return t(b.kind === "move_in" ? "bookings.moveIn" : "bookings.viewing", { date: formatDay(b.start_date, format, true) });
 }

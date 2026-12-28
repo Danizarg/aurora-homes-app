@@ -1,5 +1,5 @@
 /**
- * Where Suza's server endpoints live: on the website (zouza.ai/api/suza/*), which
+ * Where Zouza's server endpoints live: on the website (zouza.ai/api/suza/*), which
  * holds the provider keys. EXPO_PUBLIC_SUZA_API_URL points somewhere else, for
  * instance a website running on this computer during development.
  */

@@ -13,20 +13,25 @@ import { Reveal } from "../../components/ui/Reveal";
 import { findListings } from "../../lib/listings/lookup";
 import { useSession } from "../../lib/auth/session";
 import { fetchConversations } from "../../lib/supabase/social";
+import { listingName, personName } from "../../lib/social/names";
+import { useT } from "../../lib/i18n/native";
+import { useFormat, type Format } from "../../lib/i18n/useFormat";
 import type { Conversation, Listing } from "../../types";
 
 type Filter = "all" | "unread" | "bookings";
 
-function relativeTime(iso: string) {
+function relativeTime(iso: string, format: Format) {
   const date = new Date(iso);
   const days = Math.floor((Date.now() - date.getTime()) / 86_400_000);
-  if (days <= 0) return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  if (days < 7) return date.toLocaleDateString("en-GB", { weekday: "short" });
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  if (days <= 0) return format.date(date, { hour: "2-digit", minute: "2-digit" });
+  if (days < 7) return format.date(date, { weekday: "short" });
+  return format.date(date, { day: "numeric", month: "short" });
 }
 
 /** Airbnb Inbox: only real threads (started from a booking request or "Message owner"); nothing is seeded. */
 export default function MessagesScreen() {
+  const t = useT();
+  const format = useFormat();
   const [filter, setFilter] = useState<Filter>("all");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [homes, setHomes] = useState<Listing[]>([]);
@@ -65,16 +70,16 @@ export default function MessagesScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.title}>Messages</Text>
+        <Text style={styles.title}>{t("tab.messages")}</Text>
         <View style={styles.headerActions}>
-          <IconButton icon="calendar-outline" accessibilityLabel="Bookings and viewings" size={40} variant="outline" onPress={() => router.push("/bookings")} />
+          <IconButton icon="calendar-outline" accessibilityLabel={t("messages.toBookings")} size={40} variant="outline" onPress={() => router.push("/bookings")} />
         </View>
       </View>
 
       <View style={styles.chips}>
-        <Chip label="All" active={filter === "all"} onPress={() => setFilter("all")} />
-        <Chip label="Unread" active={filter === "unread"} onPress={() => setFilter("unread")} />
-        <Chip label="Bookings" active={filter === "bookings"} onPress={() => setFilter("bookings")} />
+        <Chip label={t("messages.all")} active={filter === "all"} onPress={() => setFilter("all")} />
+        <Chip label={t("messages.unread")} active={filter === "unread"} onPress={() => setFilter("unread")} />
+        <Chip label={t("messages.bookings")} active={filter === "bookings"} onPress={() => setFilter("bookings")} />
       </View>
 
       <FlatList
@@ -84,9 +89,9 @@ export default function MessagesScreen() {
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           !loaded ? undefined : <EmptyState
-            title={!me ? "Log in to see your messages" : failed ? "Couldn’t load your messages" : "You don’t have any messages"}
-            subtitle={!me ? "Messages between you and owners are kept with your account." : failed ? "Check your connection, then open this tab again." : "When you request dates or message an owner, the conversation shows up here."}
-            actionLabel={!me ? "Log in" : "Start exploring"}
+            title={t(!me ? "messages.loggedOut" : failed ? "messages.failed" : "messages.none")}
+            subtitle={t(!me ? "messages.loggedOut.body" : failed ? "messages.failed.body" : "messages.none.body")}
+            actionLabel={t(!me ? "app.logIn" : "app.exploring")}
             onAction={() => router.push(!me ? "/auth/login" : "/(tabs)")}
           />
         }
@@ -97,17 +102,17 @@ export default function MessagesScreen() {
             <Reveal index={index}>
             <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.row} onPress={() => router.push(`/messages/${item.id}`)}>
               <View style={styles.avatarWrap}>
-                <Avatar name={item.participant_name} size={56} />
+                <Avatar name={personName(t, item.participant_name)} size={56} />
                 {thumb ? <Image source={{ uri: thumb }} style={styles.thumb} contentFit="cover" transition={motion.image} /> : null}
               </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.rowTop}>
-                  <Text style={styles.name} numberOfLines={1}>{item.participant_name}</Text>
-                  <Text style={styles.time}>{relativeTime(item.last_message_at)}</Text>
+                  <Text style={styles.name} numberOfLines={1}>{personName(t, item.participant_name)}</Text>
+                  <Text style={styles.time}>{relativeTime(item.last_message_at, format)}</Text>
                 </View>
                 <Text style={[styles.preview, item.unread && styles.previewUnread]} numberOfLines={1}>{item.last_message}</Text>
                 <Text style={styles.listing} numberOfLines={1}>
-                  {item.listing_title}{item.booking_id ? " · Booking request" : ""}
+                  {listingName(t, item.listing_title)}{item.booking_id ? ` · ${t("messages.bookingRequest")}` : ""}
                 </Text>
               </View>
               {item.unread ? <View style={styles.unreadDot} /> : null}
@@ -129,7 +134,7 @@ const styles = StyleSheet.create({
   listContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl + layout.tabBarHeight },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.md, gap: spacing.md },
   avatarWrap: { width: 60, height: 60 },
-  thumb: { position: "absolute", right: -4, bottom: -2, width: 28, height: 28, borderRadius: radius.sm, borderWidth: 2, borderColor: colors.white, backgroundColor: colors.bgSecondary },
+  thumb: { position: "absolute", end: -4, bottom: -2, width: 28, height: 28, borderRadius: radius.sm, borderWidth: 2, borderColor: colors.white, backgroundColor: colors.bgSecondary },
   rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   name: { ...typography.bodyMedium, color: colors.text, flex: 1 },
   time: { ...typography.micro, color: colors.textSecondary },

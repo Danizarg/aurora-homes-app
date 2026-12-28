@@ -1,4 +1,5 @@
 // Core domain types for Zouza.
+import type { Amenity, Confirmation, PhotoCategory, RentToOwn, UpfrontCharge } from "../lib/listings/details.ts";
 
 export type ListingMode = "rent" | "buy" | "stay" | "live";
 export type ListingIntent = "rent_out" | "sell";
@@ -21,11 +22,23 @@ export interface Profile {
   created_at: string;
 }
 
+/** "photo" shows the home as it is; the other two were changed with AI and are always labelled. */
+export type ImageKind = "photo" | "virtually_staged" | "ai_redesigned";
+
 export interface ListingImage {
   id: string;
   listing_id: string;
   uri: string;
   position: number;
+  /** What the photo shows, to order the gallery. Never a property fact. */
+  category?: PhotoCategory | null;
+  /** Who set the category. */
+  category_source?: "ai" | "owner" | null;
+  is_cover?: boolean;
+  /** Absent means an ordinary photo. */
+  kind?: ImageKind;
+  /** The photo an AI version was made from. */
+  source_image_id?: string | null;
 }
 
 export interface Listing {
@@ -55,8 +68,12 @@ export interface Listing {
   sea_view: boolean;
   garage: boolean;
   furnished: boolean;
+  /** Identity verified: Zouza knows who is listing. Says nothing about who owns the home. */
   verified_owner: boolean;
+  /** Ownership verified. */
   verified_property: boolean;
+  /** Authorised agent: checked that the agent may list it for the owner. */
+  verified_authorization?: boolean;
   last_verified_at?: string;
   /** Approximate coordinates of the area (never the exact door). Falls back to the city when missing. */
   lat?: number;
@@ -73,6 +90,32 @@ export interface Listing {
   faq: FaqItem[];
   created_at: string;
   updated_at: string;
+
+  // Listing details (migration 0015). Homes listed before it, or read from a database without
+  // it, simply lack them. Only what the owner stated: see lib/listings/details.ts.
+  /** "Other details" / "Sonstiges": the owner's own words, never translated. */
+  other_details?: string;
+  amenities?: Amenity[];
+  /** ISO 4217; every amount on the listing is in it. EUR when absent. */
+  currency?: string;
+  advance_rent_months?: number;
+  advance_includes_first_month?: boolean;
+  upfront_charges?: UpfrontCharge[];
+  rental_conditions?: string;
+  /** The owner said these are all the conditions and every charge due at move-in. */
+  rental_conditions_declared?: boolean;
+  max_occupants?: number;
+  rent_to_own?: RentToOwn | null;
+  confirmations?: Confirmation[];
+  /** The language the owner wrote in. */
+  source_language?: string;
+  owner_rules?: string;
+  /** Who is listing (migration 0019). "owner" when absent. */
+  lister_type?: "owner" | "agent";
+  /** The floor plan as the owner uploaded it. */
+  floor_plan_url?: string;
+  /** People see a 3D view only once the owner has approved it. */
+  floor_plan_model_status?: "none" | "draft" | "approved";
 }
 
 export interface FaqItem {
@@ -162,6 +205,8 @@ export interface AiGeneratedContent {
   price_explanation: string;
   faq: FaqItem[];
   agent_knowledge_base: string[];
+  /** The language title and description are written in. */
+  language: string;
 }
 
 export interface ContactSubmission {

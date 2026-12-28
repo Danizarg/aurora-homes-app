@@ -1,20 +1,23 @@
 import type { Listing, ListingMode } from "../../types";
-import type { Distances, ProximityKind, ScoredListing, SearchCriteria, SearchResult } from "../../types/search";
+import type { Distances, ScoredListing, SearchCriteria, SearchResult } from "../../types/search";
 import { isSupabaseConfigured } from "../supabase/client";
 import { fetchPublishedListings } from "../supabase/listings";
 import { coordsFor } from "../geo/cities";
 import { boundsAround, boundsContain } from "../geo/bounds";
+import { nearby } from "../geo/around";
+import { evaluateCriteria, overall, type PlacesByCategory } from "../geo/nearby";
+import { categoriesFor, measure } from "../geo/proximity";
+import { priceNumber } from "../listings/presentation";
 
 /** Radius used when a named destination has no matches at all. */
 const WIDEN_KM = 80;
-import { distanceTo, mapLimit } from "../geo/proximity";
-import { priceNumber } from "../listings/presentation";
 
 /**
- * The one property search. Map mode, list mode and Suza all call this with
+ * The one property search. Map mode, list mode and Zouza all call this with
  * the same SearchCriteria, so they can never disagree. The only source is the
- * published listings in the database. Attribute filters run locally; distance
- * constraints then run against real geographic lookups (see proximity.ts).
+ * published listings in the database. Attribute filters run locally; distances and
+ * surroundings are then measured against places looked up for all homes at once
+ * (see geo/around.ts), in a straight line.
  */
 
 const modesForIntent: Record<NonNullable<SearchCriteria["intent"]>, ListingMode[]> = {
@@ -122,40 +125,52 @@ export async function searchListings(criteria: SearchCriteria, options: SearchOp
   const base: ScoredListing[] = matched.map(({ listing }) => ({ listing, distances: {} }));
 
   const constraints = criteria.distance ?? [];
-  if (constraints.length === 0) {
+  const around = criteria.surroundings?.on ? criteria.surroundings.criteria : [];
+  if (constraints.length === 0 && around.length === 0) {
     const items = sortItems(base, criteria);
     return { items, matchedBeforeDistance: items.length, unknownDistance: 0, widenedKm };
   }
 
-  // Distance pass: real lookups, limited concurrency, cached per coordinate.
-  let unknown = 0;
-  const kept: ScoredListing[] = [];
-  await mapLimit(base, 3, async (item) => {
-    const distances: Distances = {};
-    let ok = true;
-    let anyUnknown = false;
-    for (const constraint of constraints) {
-      if (options.signal?.aborted) return;
-      const anchor = constraint.point ?? criteria.target?.point;
-      const km = await distanceTo(coordsFor(item.listing), constraint.to as ProximityKind, anchor);
-      distances[constraint.to] = km;
-      if (km === null) anyUnknown = true;
-      else if (km > constraint.maxKm) ok = false;
+  /** The result for the homes whose surroundings are known by now; undefined means not looked up yet. */
+  const evaluate = (places: Record<string, PlacesByCategory>): SearchResult => {
+    const matches: ScoredListing[] = [];
+    const unchecked: ScoredListing[] = [];
+    let unknown = 0;
+    for (const { listing } of base) {
+      // Without a position of its own a home stands in the middle of its town. What is near
+      // that point says nothing about the home, so its surroundings can't be checked.
+      const found = hasOwnCoordinates(listing) ? places[listing.id] : {};
+      if (!found) continue;
+      const home = coordsFor(listing);
+      const distances: Distances = {};
+      const measured = constraints.map((c) => {
+        const m = measure(home, c, found, criteria.target?.point);
+        distances[c.to] = m.km;
+        return m.met;
+      });
+      if (measured.includes(false)) continue;
+      const surroundings = around.length ? evaluateCriteria(found, around) : undefined;
+      const verdict = surroundings ? overall(surroundings) : "match";
+      if (verdict === "no") continue;
+      if (measured.includes(null)) unknown++;
+      else (verdict === "match" ? matches : unchecked).push({ listing, distances, surroundings });
     }
-    if (!ok) return;
-    if (anyUnknown) {
-      unknown++;
-      return;
-    }
-    kept.push({ ...item, distances });
-    options.onProgress?.({
-      items: sortItems([...kept], criteria),
+    return {
+      // Homes that couldn't be checked stay in the list, after the ones that do match.
+      items: [...sortItems(matches, criteria), ...sortItems(unchecked, criteria)],
       matchedBeforeDistance: base.length,
       unknownDistance: unknown,
-    });
+      unchecked: unchecked.length,
+      widenedKm,
+    };
+  };
+
+  const categories = [...new Set([...categoriesFor(constraints), ...around.map((c) => c.category)])];
+  const homes = base.filter(({ listing }) => hasOwnCoordinates(listing)).map(({ listing }) => ({ id: listing.id, ...coordsFor(listing) }));
+  const places = await nearby.placesAround(homes, categories, {
+    signal: options.signal,
+    onPart: (part) => options.onProgress?.(evaluate(part)),
   });
   if (options.signal?.aborted) throw new DOMException("aborted", "AbortError");
-
-  const items = sortItems(kept, criteria);
-  return { items, matchedBeforeDistance: base.length, unknownDistance: unknown, widenedKm };
+  return evaluate(places);
 }

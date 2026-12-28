@@ -1,7 +1,7 @@
 // The plans, and what each allows. Plain rules, free of native modules so they can be tested in Node.
 //
 // The numbers and product ids match the website (lib/billing/plans.ts) and the database
-// (migration 0013 + 0014): change them in all three places. The database is what enforces them.
+// (migrations 0013, 0014 and 0015): change them in all three places. The database is what enforces them.
 
 export type PlanId = "free" | "plus" | "pro" | "agency" | "enterprise";
 
@@ -17,7 +17,7 @@ export interface PlanInfo {
 }
 
 export const PLANS: PlanInfo[] = [
-  { id: "free", name: "Free", listings: 1, photos: 15 },
+  { id: "free", name: "Free", listings: 1, photos: 20 },
   { id: "plus", name: "Plus", listings: 2, photos: 20, productId: "ai.zouza.app.plus.monthly" },
   { id: "pro", name: "Pro", listings: 5, photos: 20, productId: "ai.zouza.app.pro.monthly" },
   { id: "agency", name: "Agency", listings: 50, photos: 40, productId: "ai.zouza.app.agency.monthly" },
@@ -37,6 +37,9 @@ export function planIdFrom(value: unknown): PlanId {
 export const planInfo = (id: PlanId): PlanInfo => BY_ID.get(id) ?? PLANS[0];
 
 export const photoLimitFor = (id: PlanId): number => planInfo(id).photos;
+
+/** AI staging and redesign: Pro and above. The website's route and the database check it again. */
+export const canStage = (id: PlanId): boolean => id === "pro" || id === "agency" || id === "enterprise";
 
 export const planForProduct = (productId: string | null | undefined): PlanInfo | undefined =>
   PLANS.find((p) => p.productId && p.productId === productId);

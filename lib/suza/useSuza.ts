@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../i18n/native";
 import { useDiscovery } from "../store/discovery";
 import { planTurn } from "./brain";
 import { executeActions } from "./execute";
-import { nextQuestion } from "./questions";
+import { currentFormat } from "../i18n/useFormat";
+import { nextQuestion, type Option } from "./questions";
 import { describeResults, waitForSearch } from "./summary";
+import { isOnlyName, withoutName } from "./names";
 import { tts } from "../voice/tts";
 import { useSpeechToText } from "../voice/useSpeechToText";
 
 export type SuzaState = "idle" | "listening" | "thinking" | "speaking";
-type Option = { label: string; value: string };
+
+interface SendOptions {
+  /** It came through voice mode. */
+  spoken?: boolean;
+  /** One of her answer buttons: `text` is its English command, this is what the button said. */
+  tapped?: string;
+}
 
 /** Her words are held until her voice starts, but never longer than this. */
 const SHOW_BY_MS = 6000;
@@ -17,46 +26,46 @@ const SHOW_BY_MS = 6000;
  * The conversation loop: a message in (typed or spoken) → plan → execute
  * actions → reply (spoken when voice is on) → optional follow-up question.
  *
- * The mic is manual: she only listens between the person's first tap and
- * their second. She never starts or stops listening by herself, not even after
- * she asks a question.
+ * Voice mode is the person's to open, with one tap. Until they mute or close it
+ * she then hears turn after turn, resting only while she thinks or speaks. She
+ * never opens the microphone by herself, not even after she asks a question.
  *
- * Guided mode (store `guided`, set by the intro): Suza leads. She asks the
+ * Guided mode (store `guided`, set by the intro): Zouza leads. She asks the
  * next useful question herself (answered by voice, tap or typing), and when
  * nothing is left to ask she waits for the search to settle and tells you
  * what she found. Closing the panel or interrupting her ends guided mode.
  */
 export function useSuza() {
-  const stt = useSpeechToText();
-  const [state, setState] = useState<SuzaState>("idle");
+  const voice = useSpeechToText();
+  const [activity, setActivity] = useState<"idle" | "thinking" | "speaking">("idle");
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
-  const sttRef = useRef(stt);
-  sttRef.current = stt;
-  /** Where a heard answer goes when someone other than the planner asked the question. */
-  const pendingAnswer = useRef<((heard: string) => void) | null>(null);
+  const voiceRef = useRef(voice);
+  useEffect(() => {
+    voiceRef.current = voice;
+  });
+  /** Where spoken answers go when someone other than the planner is asking the questions. */
+  const answerTo = useRef<((heard: string) => void | Promise<void>) | null>(null);
 
   const owner = useRef(Symbol("suza"));
   const speakEnabled = useDiscovery((s) => s.voice.speak);
 
+  const state: SuzaState =
+    activity !== "idle"
+      ? activity
+      : voice.phase === "listening" || voice.phase === "hearing"
+        ? "listening"
+        : voice.phase === "thinking"
+          ? "thinking"
+          : "idle";
+
+  // The microphone closes itself with the screen (see useVoiceSession); this is her voice.
   useEffect(() => {
-    if (stt.status === "listening") setState("listening");
-    else if (stt.status === "transcribing") setState("thinking");
-    else if (stt.status === "error") {
-      setError(stt.error);
-      setState("idle");
-    }
-  }, [stt.status, stt.error]);
+    const mine = owner.current;
+    return () => void tts.stopOwned(mine);
+  }, []);
 
-  useEffect(
-    () => () => {
-      void tts.stopOwned(owner.current);
-      sttRef.current.cancel();
-    },
-    []
-  );
-
-  const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text: string, how?: SendOptions) => Promise<void>>(async () => {});
   const finishGuideRef = useRef<() => Promise<void>>(async () => {});
 
   /** Say a line; when she has finished speaking (or straight away when muted), run `after`. */
@@ -76,47 +85,48 @@ export function useSuza() {
       after?.();
       return;
     }
-    setState("thinking");
+    setActivity("thinking");
     fallback = setTimeout(show, SHOW_BY_MS);
     const finish = () => {
       show();
-      setState("idle");
+      setActivity("idle");
       after?.();
     };
     void tts.speak(text, {
       owner: owner.current,
       onStart: () => {
         show();
-        setState("speaking");
+        setActivity("speaking");
       },
       onDone: finish,
       onError: finish,
     });
   }, []);
 
-  /** Delivers a heard answer to whoever asked for it. */
-  const deliver = useCallback((heard: string) => {
-    const cb = pendingAnswer.current;
-    pendingAnswer.current = null;
-    setState("idle");
-    if (!heard || !cb) return;
+  /** One spoken turn: to whoever is asking, or to the planner. */
+  const hear = useCallback(async (heard: string) => {
+    const answer = answerTo.current;
+    if (!answer) return sendRef.current(heard, { spoken: true });
+    // Her name alone is not an answer to anything.
+    if (isOnlyName(heard)) return;
+    setError(null);
     useDiscovery.getState().pushMessage({ role: "user", text: heard });
-    cb(heard);
+    await answer(withoutName(heard));
   }, []);
 
-  /** Start listening (until stopListening) and hand the words to `onAnswer` instead of the planner. */
+  /** Open voice mode and hand every spoken answer to `onAnswer` instead of the planner. */
   const listenFor = useCallback(
-    async (onAnswer: (heard: string) => void) => {
-      if (!sttRef.current.available) return;
-      await tts.stop();
+    async (onAnswer: (heard: string) => void | Promise<void>) => {
+      if (!voiceRef.current.available) return;
       setError(null);
-      pendingAnswer.current = onAnswer;
-      await sttRef.current.start({ onResult: deliver });
+      answerTo.current = onAnswer;
+      await tts.stop();
+      await voiceRef.current.open(hear);
     },
-    [deliver]
+    [hear]
   );
 
-  /** Ask a question out loud. The answer comes by tap, typing or the mic (`listenFor`); she doesn't listen by herself. */
+  /** Ask a question out loud. The answer comes by tap, typing or voice mode, if it is open; she never opens it herself. */
   const ask = useCallback(
     (text: string, options: Option[] | undefined, onShown?: () => void) => {
       say(text, options, undefined, onShown);
@@ -125,20 +135,22 @@ export function useSuza() {
   );
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, { spoken, tapped }: SendOptions = {}) => {
       const trimmed = text.trim();
       if (!trimmed || busy.current) return;
       busy.current = true;
-      pendingAnswer.current = null;
+      // Typed or tapped: whatever was being said at the same time was not the answer.
+      if (!spoken) voiceRef.current.drop();
+      voiceRef.current.hold(true);
       const guided = useDiscovery.getState().guided;
       setError(null);
       await tts.stop();
       const store = useDiscovery.getState();
-      store.pushMessage({ role: "user", text: trimmed });
-      setState("thinking");
+      store.pushMessage({ role: "user", text: tapped ?? trimmed });
+      setActivity("thinking");
       try {
         const result = store.result;
-        const plan = await planTurn(trimmed, {
+        const context = {
           intent: store.intent,
           criteria: store.criteria,
           asked: store.asked,
@@ -147,7 +159,8 @@ export function useSuza() {
           resultCount: result ? result.items.length : null,
           selectedListingId: store.selectedListingId,
           resultIds: result ? result.items.slice(0, 5).map((i) => i.listing.id) : [],
-        });
+        };
+        const plan = await planTurn(withoutName(trimmed), context, tapped !== undefined);
         executeActions(plan.actions);
         let reply = plan.reply;
         if (plan.question) {
@@ -161,68 +174,67 @@ export function useSuza() {
         else if (leaving && !plan.actions.some((a) => a.type === "openUpload")) useDiscovery.getState().setGuided(false);
         say(reply, plan.question?.options, after);
       } catch {
-        setError("Suza hit a snag understanding that. Try rephrasing, or use the search bar.");
-        setState("idle");
+        setError(t("voice.error.plan"));
+        setActivity("idle");
       } finally {
         busy.current = false;
+        voiceRef.current.hold(false);
       }
     },
     [say]
   );
-  sendRef.current = send;
 
+  /** Open voice mode: every spoken turn goes to the planner. */
   const startListening = useCallback(async () => {
-    await tts.stop();
     setError(null);
-    pendingAnswer.current = null;
-    await sttRef.current.start({
-      onResult: (text) => {
-        if (text) void sendRef.current(text);
-        else setState("idle");
-      },
-    });
-  }, []);
+    answerTo.current = null;
+    await tts.stop();
+    await voiceRef.current.open(hear);
+  }, [hear]);
 
-  const stopListening = useCallback(async () => {
-    const text = await sttRef.current.stop();
-    if (pendingAnswer.current) return deliver(text);
-    if (text) await sendRef.current(text);
-    else setState("idle");
-  }, [deliver]);
+  /** "Done": what is being said still counts, then voice mode closes. */
+  const stopListening = useCallback(() => voiceRef.current.finish(), []);
+
+  /** Close voice mode; the microphone is off at once. */
+  const closeVoice = useCallback(() => voiceRef.current.close(), []);
 
   /** The end of a guided search: wait for results, then say what she found. */
   const finishGuide = useCallback(async () => {
-    setState("thinking");
-    await waitForSearch(() => useDiscovery.getState().searching);
+    setActivity("thinking");
+    voiceRef.current.hold(true);
+    await waitForSearch(() => useDiscovery.getState().searching).finally(() => voiceRef.current.hold(false));
     const store = useDiscovery.getState();
-    if (!store.guided) return setState("idle");
-    const { text, empty } = describeResults(store.result, store.criteria.target?.label);
+    if (!store.guided) return setActivity("idle");
+    const { text, empty } = describeResults(store.result, store.criteria.target?.label, t, currentFormat());
     if (empty) {
       // Not done yet: offer the ways forward.
-      say(text, [{ label: "Widen the area", value: "show me everything around here" }, { label: "Somewhere else", value: "somewhere else" }]);
+      say(text, [{ label: t("say.widen"), value: "show me everything around here" }, { label: t("say.elsewhere"), value: "I want to look somewhere else" }]);
       return;
     }
     store.setGuided(false);
     say(text);
   }, [say]);
-  finishGuideRef.current = finishGuide;
+  useEffect(() => {
+    sendRef.current = send;
+    finishGuideRef.current = finishGuide;
+  });
 
   /** Start (or resume) the guided journey on the map: ask the next useful question, or summarise. */
   const guide = useCallback(async () => {
     const store = useDiscovery.getState();
     if (!store.guided) return;
-    const q = nextQuestion(store.intent, store.criteria, store.asked, store.showAll);
+    const q = nextQuestion(store.intent, store.criteria, store.asked, store.showAll, t, currentFormat().price);
     if (!q) return finishGuide();
     store.markAsked(q.key);
-    const lead = store.criteria.target ? `Let's find your place around ${store.criteria.target.label.split(",")[0]}. ` : "Let's find your place. ";
-    say(`${lead}${q.text}`, q.options);
+    const lead = store.criteria.target ? t("say.findPlaceAround", { place: store.criteria.target.label.split(",")[0] }) : t("say.findPlace");
+    say(`${lead} ${q.text}`, q.options);
   }, [say, finishGuide]);
 
+  /** Stop her talking and forget the turn in hand. Voice mode, if open, stays open and listens again. */
   const interrupt = useCallback(async () => {
-    pendingAnswer.current = null;
+    voiceRef.current.drop();
+    setActivity("idle");
     await tts.stop();
-    sttRef.current.cancel();
-    setState("idle");
   }, []);
 
   /** Interrupt and leave guided mode: the person has taken over. */
@@ -243,16 +255,19 @@ export function useSuza() {
 
   return {
     state,
-    error,
-    partial: stt.partial,
-    voiceInputAvailable: stt.available,
-    voiceInputHint: stt.error,
+    error: error ?? (voice.available ? voice.error : null),
+    partial: voice.partial,
+    voiceInputAvailable: voice.available,
+    voiceInputHint: voice.error,
+    /** For VoiceControls: the live level, mute and close. */
+    voice,
     speakEnabled,
     send,
     ask,
     listenFor,
     startListening,
     stopListening,
+    closeVoice,
     interrupt,
     endGuide,
     guide,

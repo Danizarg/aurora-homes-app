@@ -23,7 +23,8 @@ export async function shrinkPhoto(uri: string, width?: number, height?: number):
   }
 }
 
-async function authHeader(): Promise<Record<string, string>> {
+/** The session token for zouza.ai, or nothing when signed out. */
+export async function authHeader(): Promise<Record<string, string>> {
   const token = (await supabase?.auth.getSession())?.data.session?.access_token;
   return token ? { authorization: `Bearer ${token}` } : {};
 }

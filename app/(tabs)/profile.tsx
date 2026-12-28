@@ -18,25 +18,32 @@ import { useSession } from "../../lib/auth/session";
 import { deleteAccount, signOut } from "../../lib/auth/service";
 import { hasAiConsent, setAiConsent } from "../../lib/ai/consent";
 import { activeProducts } from "../../lib/billing/purchases";
+import { LanguagePicker } from "../../lib/i18n/LanguagePicker";
+import { useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
+import { Arrow } from "../../components/ui/Arrow";
 
-type MenuItem = { icon: keyof typeof Ionicons.glyphMap; label: string; route: string };
+type MenuItem = { icon: keyof typeof Ionicons.glyphMap; key: string; route: string };
 
 const settings: MenuItem[] = [
-  { icon: "business-outline", label: "Owner dashboard", route: "/owner-dashboard" },
-  { icon: "shield-checkmark-outline", label: "Trust & verification", route: "/trust" },
-  { icon: "ribbon-outline", label: "Your plan", route: "/plans" },
-  { icon: "pricetag-outline", label: "Pricing & fees", route: "/pricing" },
+  { icon: "business-outline", key: "profile.dashboard", route: "/owner-dashboard" },
+  { icon: "shield-checkmark-outline", key: "profile.trust", route: "/trust" },
+  { icon: "ribbon-outline", key: "plans.title", route: "/plans" },
+  { icon: "pricetag-outline", key: "profile.pricing", route: "/pricing" },
 ];
 
 const support: MenuItem[] = [
-  { icon: "help-circle-outline", label: "Contact Zouza", route: "/contact" },
-  { icon: "document-text-outline", label: "Terms of service", route: "/legal/terms" },
-  { icon: "lock-closed-outline", label: "Privacy policy", route: "/legal/privacy" },
-  { icon: "information-circle-outline", label: "Disclaimer", route: "/legal/disclaimer" },
+  { icon: "help-circle-outline", key: "profile.contact", route: "/contact" },
+  { icon: "document-text-outline", key: "legal.terms", route: "/legal/terms" },
+  { icon: "lock-closed-outline", key: "legal.privacy", route: "/legal/privacy" },
+  { icon: "information-circle-outline", key: "legal.disclaimer", route: "/legal/disclaimer" },
 ];
+
+const SUPPORT_EMAIL = "info@zouza.ai";
 
 /** Airbnb Profile: large title, elevated identity card, two stat tiles, "host" promo card, settings lists with hairlines. */
 export default function ProfileScreen() {
+  const t = useT();
   const [savedCount, setSavedCount] = useState(0);
   const [myListingsCount, setMyListingsCount] = useState(0);
   const [bookingsCount, setBookingsCount] = useState(0);
@@ -115,7 +122,7 @@ export default function ProfileScreen() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>Profile</Text>
+          <Text style={styles.title}>{t("tab.profile")}</Text>
         </View>
 
         <View style={styles.identityCard}>
@@ -128,8 +135,8 @@ export default function ProfileScreen() {
           ) : session.status === "signedOut" ? (
             <>
               <Avatar name="Zouza" size={88} />
-              <Text style={styles.name}>Not logged in</Text>
-              <Button label="Log in or sign up" variant="dark" size="sm" onPress={() => router.push("/auth/login")} style={{ marginTop: spacing.md }} />
+              <Text style={styles.name}>{t("profile.loggedOut")}</Text>
+              <Button label={t("profile.logIn")} variant="dark" size="sm" onPress={() => router.push("/auth/login")} style={{ marginTop: spacing.md }} />
             </>
           ) : (
             <Avatar name="Zouza" size={88} />
@@ -137,72 +144,74 @@ export default function ProfileScreen() {
         </View>
 
         <View style={styles.tiles}>
-          <StatTile icon="albums-outline" label="My listings" value={myListingsCount} onPress={() => router.push("/owner-dashboard")} />
-          <StatTile icon="heart-outline" label="Saved homes" value={savedCount} onPress={() => router.push("/(tabs)/wishlists")} />
-          <StatTile icon="calendar-outline" label="Trips & viewings" value={bookingsCount} onPress={() => router.push("/bookings")} />
+          <StatTile icon="albums-outline" label={t("profile.listings")} value={myListingsCount} onPress={() => router.push("/owner-dashboard")} />
+          <StatTile icon="heart-outline" label={t("saved.title")} value={savedCount} onPress={() => router.push("/(tabs)/wishlists")} />
+          <StatTile icon="calendar-outline" label={t("bookings.title")} value={bookingsCount} onPress={() => router.push("/bookings")} />
         </View>
 
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.hostCard} onPress={() => router.push("/(tabs)/ai")}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.hostTitle}>List your home with Suzi</Text>
-            <Text style={styles.hostBody}>Upload photos and answer a few questions. Suzi writes the listing. Free to list, no commission.</Text>
+            <Text style={styles.hostTitle}>{t("profile.host")}</Text>
+            <Text style={styles.hostBody}>{t("profile.host.body")}</Text>
           </View>
           <Ionicons name="camera-outline" size={32} color={colors.text} />
         </PressableScale>
 
-        <Text style={styles.sectionTitle}>Settings</Text>
+        <Text style={styles.sectionTitle}>{t("profile.settings")}</Text>
+        {/* Shown signed in or out: people need it before they can read the rest. */}
+        <LanguagePicker style={styles.language} />
         {settings.map((item, i) => (
-          <MenuRow key={item.label} item={item} last={i === settings.length - 1} />
+          <MenuRow key={item.key} item={item} last={i === settings.length - 1} />
         ))}
 
         <Divider gap={spacing.md} />
 
-        <Text style={styles.sectionTitle}>Suza</Text>
+        <Text style={styles.sectionTitle}>{t("profile.voice")}</Text>
         <View style={styles.menuRow}>
           <Ionicons name="volume-high-outline" size={24} color={colors.text} />
-          <Text style={styles.menuLabel}>Suza speaks her replies</Text>
-          <Switch value={voice.speak} onValueChange={(v) => setVoice({ speak: v })} trackColor={{ true: colors.text, false: colors.border }} thumbColor={colors.white} />
+          <Text style={styles.menuLabel}>{t("profile.speaks")}</Text>
+          <Switch accessibilityLabel={t("profile.speaks")} value={voice.speak} onValueChange={(v) => setVoice({ speak: v })} trackColor={{ true: colors.primary, false: colors.border }} thumbColor={colors.white} />
         </View>
         <View style={styles.menuRow}>
           <Ionicons name="sparkles-outline" size={24} color={colors.text} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.menuLabel}>Allow AI services</Text>
-            <Text style={styles.menuSub}>Sends what you tell Suza and your listing details to OpenAI.</Text>
+            <Text style={styles.menuLabel}>{t("profile.ai")}</Text>
+            <Text style={styles.menuSub}>{t("profile.ai.body")}</Text>
           </View>
-          <Switch value={aiAllowed} onValueChange={(v) => { setAiAllowed(v); void setAiConsent(v); }} trackColor={{ true: colors.text, false: colors.border }} thumbColor={colors.white} />
+          <Switch accessibilityLabel={t("profile.ai")} value={aiAllowed} onValueChange={(v) => { setAiAllowed(v); void setAiConsent(v); }} trackColor={{ true: colors.primary, false: colors.border }} thumbColor={colors.white} />
         </View>
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={styles.menuRow} onPress={() => { setVoice({ replayIntro: true }); setOnboardingDone(false); router.replace("/intro"); }}>
           <Ionicons name="earth-outline" size={24} color={colors.text} />
-          <Text style={styles.menuLabel}>Replay the Earth intro</Text>
-          <Ionicons name="chevron-forward" size={18} color={colors.text} />
+          <Text style={styles.menuLabel}>{t("profile.replay")}</Text>
+          <Arrow size={18} color={colors.text} />
         </PressableScale>
         <PressableScale pressedScale={0.98} accessibilityRole="button" style={[styles.menuRow, { borderBottomWidth: 0 }]} onPress={startFresh}>
           <Ionicons name="refresh-outline" size={24} color={confirmReset ? colors.error : colors.text} />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.menuLabel, confirmReset && { color: colors.error }]}>{confirmReset ? "Tap again to start fresh" : "Start fresh"}</Text>
-            <Text style={styles.menuSub}>{confirmReset ? "Clears saved homes, your listings, bookings, chats and preferences on this device." : "Reset the app as if newly installed, intro included."}</Text>
+            <Text style={[styles.menuLabel, confirmReset && { color: colors.error }]}>{t(confirmReset ? "profile.fresh.sure" : "profile.fresh")}</Text>
+            <Text style={styles.menuSub}>{t(confirmReset ? "profile.fresh.sure.body" : "profile.fresh.body")}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.text} />
+          <Arrow size={18} color={colors.text} />
         </PressableScale>
 
         <Divider gap={spacing.md} />
 
         {blocked.length > 0 ? (
           <>
-            <Text style={styles.sectionTitle}>Blocked people</Text>
+            <Text style={styles.sectionTitle}>{t("profile.blocked")}</Text>
             {blocked.map((person) => (
               <View key={person.id} style={styles.menuRow}>
                 <Text style={styles.menuLabel}>{person.name}</Text>
-                <Button label="Unblock" variant="link" size="sm" onPress={() => void unblock(person.id)} />
+                <Button label={t("profile.unblock")} variant="link" size="sm" onPress={() => void unblock(person.id)} />
               </View>
             ))}
             <Divider gap={spacing.md} />
           </>
         ) : null}
 
-        <Text style={styles.sectionTitle}>Support & legal</Text>
+        <Text style={styles.sectionTitle}>{t("profile.support")}</Text>
         {support.map((item, i) => (
-          <MenuRow key={item.label} item={item} last={i === support.length - 1} />
+          <MenuRow key={item.key} item={item} last={i === support.length - 1} />
         ))}
 
         <Divider gap={spacing.md} />
@@ -216,24 +225,24 @@ export default function ProfileScreen() {
             onPress={() => void signOut()}
             style={{ paddingVertical: spacing.sm, alignSelf: "flex-start" }}
           >
-            <Text style={styles.logout}>Log out</Text>
+            <Text style={styles.logout}>{t("profile.logOut")}</Text>
           </PressableScale>
         ) : null}
         {session.status === "signedIn" ? (
           <View style={styles.danger}>
             {deleteStep === "idle" ? (
               <PressableScale pressedScale={0.96} accessibilityRole="button" hitSlop={8} onPress={() => setDeleteStep("confirm")} style={{ alignSelf: "flex-start" }}>
-                <Text style={styles.deleteLink}>Delete account</Text>
+                <Text style={styles.deleteLink}>{t("profile.delete")}</Text>
               </PressableScale>
             ) : (
               <>
                 <Text style={styles.menuSub}>
                   {deleteStep === "failed"
-                    ? "We couldn't delete your account. Check your connection and try again, or write to info@zouza.ai."
-                    : `This permanently removes your account, your listings and their photos, and your messages. It cannot be undone.${userId && paysApple ? " Your plan is billed by Apple and deleting your account does not cancel it: cancel it first in Settings › your name › Subscriptions." : ""}`}
+                    ? t("profile.delete.failed", { email: SUPPORT_EMAIL })
+                    : `${t("profile.delete.body")}${userId && paysApple ? ` ${t("profile.delete.apple")}` : ""}`}
                 </Text>
                 <Button
-                  label={deleteStep === "deleting" ? "Deleting…" : "Delete my account for good"}
+                  label={t(deleteStep === "deleting" ? "profile.delete.busy" : "profile.delete.yes")}
                   variant="dark"
                   size="sm"
                   disabled={deleteStep === "deleting"}
@@ -241,35 +250,37 @@ export default function ProfileScreen() {
                 />
                 {deleteStep !== "deleting" ? (
                   <PressableScale pressedScale={0.96} accessibilityRole="button" hitSlop={8} onPress={() => setDeleteStep("idle")} style={{ alignSelf: "flex-start" }}>
-                    <Text style={styles.logout}>Keep my account</Text>
+                    <Text style={styles.logout}>{t("profile.delete.keep")}</Text>
                   </PressableScale>
                 ) : null}
               </>
             )}
           </View>
         ) : null}
-        <Text style={styles.version}>Version 1.0.0</Text>
+        <Text style={styles.version}>{t("profile.version", { v: "1.0.0" })}</Text>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 function StatTile({ icon, label, value, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; value: number; onPress: () => void }) {
+  const format = useFormat();
   return (
     <PressableScale pressedScale={0.96} accessibilityRole="button" style={styles.tile} onPress={onPress}>
       <Ionicons name={icon} size={24} color={colors.text} />
-      <Text style={styles.tileValue}>{value}</Text>
+      <Text style={styles.tileValue}>{format.number(value)}</Text>
       <Text style={styles.tileLabel}>{label}</Text>
     </PressableScale>
   );
 }
 
 function MenuRow({ item, last }: { item: MenuItem; last?: boolean }) {
+  const t = useT();
   return (
     <PressableScale pressedScale={0.98} accessibilityRole="button" style={[styles.menuRow, last && { borderBottomWidth: 0 }]} onPress={() => router.push(item.route as never)}>
       <Ionicons name={item.icon} size={24} color={colors.text} />
-      <Text style={styles.menuLabel}>{item.label}</Text>
-      <Ionicons name="chevron-forward" size={18} color={colors.text} />
+      <Text style={styles.menuLabel}>{t(item.key)}</Text>
+      <Arrow size={18} color={colors.text} />
     </PressableScale>
   );
 }
@@ -296,6 +307,7 @@ const styles = StyleSheet.create({
   hostTitle: { ...typography.bodyBold, color: colors.text },
   hostBody: { ...typography.small, color: colors.textSecondary, marginTop: 2 },
   sectionTitle: { ...typography.h2, color: colors.text, marginBottom: spacing.sm },
+  language: { borderBottomWidth: 1, borderBottomColor: colors.divider },
   menuRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.md, gap: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.divider },
   menuLabel: { ...typography.body, color: colors.text, flex: 1 },
   menuSub: { ...typography.micro, color: colors.textSecondary, marginTop: 2 },

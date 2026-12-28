@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, typography } from "../../constants/theme";
 import { ZMark } from "../brand/ZMark";
 import { askSuzi, type SuziTurn } from "../../lib/ai/suzi";
+import { useT } from "../../lib/i18n/native";
 import type { Listing } from "../../types";
 
 interface PropertyAgentPanelProps {
@@ -16,23 +17,19 @@ interface ChatEntry {
   text: string;
 }
 
-const suggestedQuestions = [
-  "Is the property still available?",
-  "Are dogs allowed?",
-  "What is included in the price?",
-  "Is there a garage?",
-];
+const suggestedQuestions = ["panel.q.available", "panel.q.dogs", "panel.q.included", "panel.q.garage"];
 
 /**
- * Per-listing Suzi chat, Airbnb-card styled. Answers come from the real
+ * Per-listing chat with Zouza, Airbnb-card styled. Answers come from the real
  * model through zouza.ai (lib/ai/suzi.ts) and fall back to the listing's
- * FAQ when offline. Suzi never gives legal, tax or financial advice — the
+ * FAQ when offline. She never gives legal, tax or financial advice — the
  * footer says so.
  */
 export function PropertyAgentPanel({ listing }: PropertyAgentPanelProps) {
-  const [messages, setMessages] = useState<ChatEntry[]>([
-    { id: "intro", from: "agent", text: `Hi, I'm Suzi. Ask me anything about ${listing.title}.` },
-  ]);
+  const t = useT();
+  const [asked, setMessages] = useState<ChatEntry[]>([]);
+  // Not kept with the rest, so it follows when the language is changed.
+  const messages: ChatEntry[] = [{ id: "intro", from: "agent", text: t("panel.hello", { title: listing.title }) }, ...asked];
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const history = useRef<SuziTurn[]>([]);
@@ -62,8 +59,8 @@ export function PropertyAgentPanel({ listing }: PropertyAgentPanelProps) {
           <ZMark size={16} color={colors.white} />
         </View>
         <View>
-          <Text style={styles.headerText}>Suzi</Text>
-          <Text style={styles.headerSub}>Answers from this listing’s facts · replies instantly</Text>
+          <Text style={styles.headerText}>Zouza</Text>
+          <Text style={styles.headerSub}>{t("panel.sub")}</Text>
         </View>
       </View>
 
@@ -76,15 +73,15 @@ export function PropertyAgentPanel({ listing }: PropertyAgentPanelProps) {
         {thinking ? (
           <View style={[styles.bubble, styles.bubbleAgent, styles.thinking]}>
             <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.thinkingText}>Suzi is thinking</Text>
+            <Text style={styles.thinkingText}>{t("panel.thinking")}</Text>
           </View>
         ) : null}
       </ScrollView>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.suggestions} contentContainerStyle={{ gap: spacing.sm }}>
         {suggestedQuestions.map((q) => (
-          <Pressable key={q} style={styles.suggestionChip} onPress={() => ask(q)} disabled={thinking}>
-            <Text style={styles.suggestionText}>{q}</Text>
+          <Pressable key={q} style={styles.suggestionChip} accessibilityRole="button" onPress={() => ask(t(q))} disabled={thinking}>
+            <Text style={styles.suggestionText}>{t(q)}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -92,7 +89,7 @@ export function PropertyAgentPanel({ listing }: PropertyAgentPanelProps) {
       <View style={styles.inputRow}>
         <TextInput
           style={styles.input}
-          placeholder="Ask Suzi about this property"
+          placeholder={t("panel.placeholder")}
           placeholderTextColor={colors.textSecondary}
           value={input}
           onChangeText={setInput}
@@ -104,13 +101,13 @@ export function PropertyAgentPanel({ listing }: PropertyAgentPanelProps) {
           style={[styles.sendButton, (!input.trim() || thinking) && styles.sendButtonIdle]}
           onPress={() => ask(input)}
           disabled={thinking}
-          accessibilityLabel="Send"
+          accessibilityLabel={t("sheet.send")}
         >
           <Ionicons name="arrow-up" size={18} color={colors.white} />
         </Pressable>
       </View>
 
-      <Text style={styles.disclaimer}>Suzi answers from the listing’s facts. She doesn’t give legal, tax or financial advice.</Text>
+      <Text style={styles.disclaimer}>{t("panel.disclaimer")}</Text>
     </View>
   );
 }
@@ -126,8 +123,8 @@ const styles = StyleSheet.create({
   headerSub: { ...typography.micro, color: colors.textSecondary },
   messages: { maxHeight: 240, marginBottom: spacing.md },
   bubble: { paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, borderRadius: radius.lg, marginBottom: spacing.sm, maxWidth: "85%" },
-  bubbleAgent: { backgroundColor: colors.bgSecondary, alignSelf: "flex-start", borderBottomLeftRadius: radius.xs },
-  bubbleUser: { backgroundColor: colors.primaryDeep, alignSelf: "flex-end", borderBottomRightRadius: radius.xs },
+  bubbleAgent: { backgroundColor: colors.bgSecondary, alignSelf: "flex-start", borderBottomStartRadius: radius.xs },
+  bubbleUser: { backgroundColor: colors.primaryDeep, alignSelf: "flex-end", borderBottomEndRadius: radius.xs },
   bubbleTextAgent: { ...typography.small, lineHeight: 20, color: colors.text },
   bubbleTextUser: { ...typography.small, lineHeight: 20, color: colors.white },
   thinking: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

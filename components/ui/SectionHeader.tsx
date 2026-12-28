@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import { colors, spacing, typography } from "../../constants/theme";
+import { Arrow } from "./Arrow";
 
 interface SectionHeaderProps {
   title: string;
@@ -23,7 +23,7 @@ export function SectionHeader({ title, subtitle, onPress, actionLabel, onAction,
           <Text style={[titleStyle, styles.title]}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
-        {onPress ? <Ionicons name="chevron-forward" size={18} color={colors.text} /> : null}
+        {onPress ? <Arrow size={18} color={colors.text} /> : null}
         {actionLabel ? (
           <Pressable onPress={onAction} hitSlop={6}>
             <Text style={styles.action}>{actionLabel}</Text>

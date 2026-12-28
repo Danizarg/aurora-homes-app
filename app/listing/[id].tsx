@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { BlurView } from "expo-blur";
@@ -14,6 +14,11 @@ import { Collapsible } from "../../components/ui/Collapsible";
 import { Avatar } from "../../components/ui/Avatar";
 import { IconButton } from "../../components/ui/IconButton";
 import { PropertyAgentPanel } from "../../components/ai/PropertyAgentPanel";
+import { AmenitiesSection, MoveInDetails, OccupancyLine, OtherDetailsSection, RentToOwnSection, declaredMoveIn } from "../../components/listing/DetailsSections";
+import { EditedLabel } from "../../components/listing/EditedLabel";
+import { ownWords } from "../../components/listing/fields";
+import { PhotoViewer } from "../../components/listing/PhotoViewer";
+import { Badge } from "../../components/ui/Badge";
 import { ListingMap } from "../../components/map/ListingMap";
 import { NearbyPlaces } from "../../components/map/NearbyPlaces";
 import { TravelSection } from "../../components/map/TravelSection";
@@ -21,15 +26,20 @@ import { BookingSheet } from "../../components/booking/BookingSheet";
 import { coordsFor } from "../../lib/geo/cities";
 import { openUrl, showOnMapUrl } from "../../lib/geo/travel";
 import type { NearbyPlace } from "../../lib/geo/places";
-import { bookingCopy, bookingKindFor } from "../../lib/booking/dates";
+import { bookingKindFor } from "../../lib/booking/dates";
 import { findListings } from "../../lib/listings/lookup";
 import { ReportSheet } from "../../components/safety/ReportSheet";
 import { useSession } from "../../lib/auth/session";
 import { fetchThread, openConversation, sendMessage } from "../../lib/supabase/social";
 import { isSupabaseConfigured } from "../../lib/supabase/client";
 import { isUuid } from "../../lib/social/map";
+import { BACK_ICON, FORWARD_ICON } from "../../lib/i18n/direction";
+import { useT, type Translate } from "../../lib/i18n/native";
+import { walkThroughOnWeb } from "../../lib/listings/webLinks";
 import { getSavedListingIds, toggleSavedListing } from "../../lib/storage/saved";
 import {
+  bathroomsText,
+  bedroomsText,
   formatDate,
   formatMoney,
   formatRating,
@@ -42,22 +52,23 @@ import {
 } from "../../lib/listings/presentation";
 import type { Listing } from "../../types";
 
+const badge = { identity: "verify.badge.identity", ownership: "verify.badge.ownership", agent: "verify.badge.authorization" } as const;
+
 type Amenity = { icon: keyof typeof Ionicons.glyphMap; label: string };
 
-function amenitiesFor(listing: Listing): Amenity[] {
+/** Only what the owner told us. Pool and parking are here for homes that don't describe them further down. */
+function amenitiesFor(listing: Listing, t: Translate): Amenity[] {
   const list: Amenity[] = [
-    { icon: "bed-outline", label: `${listing.bedrooms} ${listing.bedrooms === 1 ? "bedroom" : "bedrooms"}` },
-    { icon: "water-outline", label: `${listing.bathrooms} ${listing.bathrooms === 1 ? "bathroom" : "bathrooms"}` },
-    { icon: "resize-outline", label: `${listing.size_m2} m² living space` },
-    { icon: "wifi-outline", label: "Wifi" },
-    { icon: "snow-outline", label: "Air conditioning" },
+    { icon: "bed-outline", label: bedroomsText(listing.bedrooms) },
+    { icon: "water-outline", label: bathroomsText(listing.bathrooms) },
+    { icon: "resize-outline", label: t("listing.livingSpace", { n: listing.size_m2 }) },
   ];
-  if (listing.pool) list.push({ icon: "water", label: "Pool" });
-  if (listing.sea_view) list.push({ icon: "sunny-outline", label: "Sea view" });
-  if (listing.garage) list.push({ icon: "car-outline", label: "Free parking on premises" });
-  if (listing.pets_allowed) list.push({ icon: "paw-outline", label: "Pets allowed" });
-  if (listing.furnished) list.push({ icon: "cube-outline", label: "Fully furnished" });
-  list.push({ icon: "tv-outline", label: "TV" }, { icon: "restaurant-outline", label: "Kitchen" });
+  const described = (kind: string) => listing.amenities?.some((a) => a.kind === kind);
+  if (listing.pool && !described("pool")) list.push({ icon: "water", label: t("amenity.pool") });
+  if (listing.sea_view) list.push({ icon: "sunny-outline", label: t("feature.seaView") });
+  if (listing.garage && !described("parking")) list.push({ icon: "car-outline", label: t("amenity.parking") });
+  if (listing.pets_allowed) list.push({ icon: "paw-outline", label: t("feature.petsAllowed") });
+  if (listing.furnished) list.push({ icon: "cube-outline", label: t("feature.furnished") });
   return list;
 }
 
@@ -73,7 +84,11 @@ export default function ListingDetailScreen() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [saved, setSaved] = useState(false);
+  const t = useT();
   const [galleryIndex, setGalleryIndex] = useState(0);
+  const [viewer, setViewer] = useState<number | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const gallery = useRef<ComponentRef<typeof ScrollView>>(null);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [allAmenities, setAllAmenities] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
@@ -119,8 +134,8 @@ export default function ListingDetailScreen() {
   if (!listing) {
     return (
       <SafeAreaView style={styles.safe}>
-        {listing === null ? <Text style={styles.notFound}>This home is no longer listed.</Text> : null}
-        <Button label="Back" variant="link" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))} />
+        {listing === null ? <Text style={styles.notFound}>{t("home.gone")}</Text> : null}
+        <Button label={t("common.back")} variant="link" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))} />
       </SafeAreaView>
     );
   }
@@ -129,8 +144,17 @@ export default function ListingDetailScreen() {
   const rating = formatRating(listing);
   const reviewCount = reviewCountFor(listing);
   const favourite = isGuestFavourite(listing);
-  const amenities = amenitiesFor(listing);
+  const amenities = amenitiesFor(listing, t);
   const { amount, unit } = priceParts(listing);
+  // Exact only when the owner's own pin says so; without one the map uses the area or the city.
+  const approximate = listing.location_approximate !== false || listing.lat == null || listing.lng == null;
+  const agent = listing.lister_type === "agent";
+  const checks = (["identity", "ownership", "agent"] as const).filter(
+    (c) => ({ identity: listing.verified_owner, ownership: listing.verified_property, agent: agent && listing.verified_authorization })[c]
+  );
+  const currency = listing.currency;
+  const moveIn = sale ? null : declaredMoveIn(listing);
+  // Without a stated deposit there is no total to give, only the parts that are known.
   const kind = bookingKindFor(listing);
   const areaLabel = `${listing.address_area}, ${listing.city}`;
 
@@ -151,7 +175,7 @@ export default function ListingDetailScreen() {
     // A new thread gets a first line so the owner has something to answer.
     const existing = await fetchThread(me, thread.data).catch(() => null);
     if (existing && existing.messages.length === 0) {
-      await sendMessage(me, thread.data, `Hi! I’m interested in ${listing!.title}. Is it still available?`);
+      await sendMessage(me, thread.data, t("home.firstMessage", { title: listing!.title }));
     }
     setMessaging(false);
     router.push(`/messages/${thread.data}`);
@@ -175,38 +199,53 @@ export default function ListingDetailScreen() {
         <View style={{ height: galleryHeight, overflow: "visible" }}>
           <Animated.View style={[{ height: galleryHeight }, heroStyle]}>
           <ScrollView
+            ref={gallery}
+            style={styles.gallery}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
             onMomentumScrollEnd={(e) => setGalleryIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
           >
-            {listing.images.map((image) => (
-              <Image key={image.id} source={{ uri: image.uri }} style={{ width, height: galleryHeight }} contentFit="cover" transition={motion.image} />
+            {listing.images.map((image, i) => (
+              <Pressable
+                key={image.id}
+                onPress={() => setViewer(i)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={t("gallery.open", { n: i + 1, total: listing.images.length })}
+                style={{ width, height: galleryHeight }}
+              >
+                <Image source={{ uri: image.uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={motion.image} />
+                <EditedLabel kind={image.kind} />
+              </Pressable>
             ))}
           </ScrollView>
           </Animated.View>
           <Animated.View style={[styles.galleryControls, { top: insets.top + spacing.sm }, overlayStyle]}>
-            <IconButton icon="chevron-back" accessibilityLabel="Back" variant="overlay" onPress={() => router.back()} />
+            <IconButton icon={BACK_ICON} accessibilityLabel={t("common.back")} variant="overlay" onPress={() => router.back()} />
             <View style={styles.galleryRight}>
-              {contactable ? <IconButton icon="flag-outline" accessibilityLabel="Report this home" variant="overlay" onPress={() => setReportOpen(true)} /> : null}
-              <IconButton icon={saved ? "heart" : "heart-outline"} accessibilityLabel={saved ? "Remove from wishlist" : "Save to wishlist"} selected={saved} variant="overlay" color={saved ? colors.primary : colors.text} onPress={toggleSave} />
+              {contactable ? <IconButton icon="flag-outline" accessibilityLabel={t("home.report")} variant="overlay" onPress={() => setReportOpen(true)} /> : null}
+              <IconButton icon={saved ? "heart" : "heart-outline"} accessibilityLabel={t(saved ? "home.unsave" : "home.save")} selected={saved} variant="overlay" color={saved ? colors.primary : colors.text} onPress={toggleSave} />
             </View>
           </Animated.View>
-          <View style={styles.galleryCounter}>
-            <Text style={styles.galleryCounterText}>{galleryIndex + 1} / {listing.images.length}</Text>
-          </View>
+          {listing.images.length > 0 ? (
+            <View style={styles.galleryCounter} pointerEvents="none">
+              <Text style={styles.galleryCounterText}>{galleryIndex + 1} / {listing.images.length}</Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.content}>
-          <Text style={styles.title}>{listing.title}</Text>
-          <Text style={styles.subtitle}>{propertyTypeLabel[listing.property_type]} in {listing.address_area}, {listing.city}, {listing.country}</Text>
+          {listing.status === "draft" ? <Badge label={t("draft.badge")} tone="muted" style={styles.tag} /> : null}
+          {listing.rent_to_own ? <Badge label={t("rto.badge")} tone="brand" style={styles.tag} /> : null}
+          <Text style={[styles.title, ownWords]}>{listing.title}</Text>
+          <Text style={styles.subtitle}>{t("home.place", { type: propertyTypeLabel[listing.property_type], area: listing.address_area, city: listing.city, country: listing.country })}</Text>
           <Text style={styles.specs}>{specsLine(listing)}</Text>
+          <OccupancyLine listing={listing} />
 
           {favourite ? (
             <View style={styles.favouriteCard}>
               <View style={styles.favouriteCol}>
-                <Text style={styles.favouriteTitle}>Guest</Text>
-                <Text style={styles.favouriteTitle}>favourite</Text>
+                <Text style={styles.favouriteTitle}>{t("listing.guestFavourite")}</Text>
               </View>
               <View style={styles.favouriteDivider} />
               <View style={styles.favouriteCol}>
@@ -218,7 +257,7 @@ export default function ListingDetailScreen() {
               <View style={styles.favouriteDivider} />
               <View style={styles.favouriteCol}>
                 <Text style={styles.favouriteBig}>{reviewCount}</Text>
-                <Text style={styles.favouriteSmall}>Reviews</Text>
+                <Text style={styles.favouriteSmall}>{t("listing.reviewsLabel")}</Text>
               </View>
             </View>
           ) : (
@@ -226,7 +265,7 @@ export default function ListingDetailScreen() {
               <Ionicons name="star" size={14} color={colors.text} />
               <Text style={styles.ratingText}>{rating}</Text>
               {reviewCount > 0 ? <Text style={styles.ratingDot}>·</Text> : null}
-              {reviewCount > 0 ? <Text style={styles.ratingReviews}>{reviewCount} reviews</Text> : null}
+              {reviewCount > 0 ? <Text style={styles.ratingReviews}>{t("listing.reviews", { n: reviewCount })}</Text> : null}
             </View>
           )}
 
@@ -234,48 +273,48 @@ export default function ListingDetailScreen() {
 
           {/* Host */}
           <View style={styles.hostRow}>
-            <Avatar name="Owner" size={44} />
-            <View style={{ flex: 1, marginLeft: spacing.md }}>
-              <Text style={styles.hostName}>Listed by the owner</Text>
+            <Avatar name={t(agent ? "home.role.agent" : "home.role.owner")} size={44} />
+            <View style={{ flex: 1, marginStart: spacing.md }}>
+              <Text style={styles.hostName}>{t(agent ? "lister.byAgent" : "lister.byOwner")}</Text>
               <Text style={styles.hostMeta}>
-                {listing.verified_owner ? "Verified owner" : "Owner not yet verified"}
-                {listing.last_verified_at ? ` · Checked ${listing.last_verified_at}` : ""}
+                {checks.length > 0 ? checks.map((c) => t(badge[c])).join(" · ") : t("verified.none")}
+                {checks.length > 0 && listing.last_verified_at ? ` · ${formatDate(listing.last_verified_at)}` : ""}
               </Text>
             </View>
-            {listing.verified_owner ? <Ionicons name="shield-checkmark" size={22} color={colors.primary} /> : null}
           </View>
-          {contactable ? <Button label="Message owner" variant="outline" icon="chatbubble-outline" loading={messaging} onPress={messageOwner} style={{ marginTop: spacing.md }} /> : null}
-          {mine ? <Button label="Manage in your dashboard" variant="outline" onPress={() => router.push("/owner-dashboard")} style={{ marginTop: spacing.md }} /> : null}
+          {contactable ? <Button label={t(agent ? "home.messageAgent" : "home.messageOwner")} variant="outline" icon="chatbubble-outline" loading={messaging} onPress={messageOwner} style={{ marginTop: spacing.md }} /> : null}
+          {mine ? <Button label={t("home.manage")} variant="outline" onPress={() => router.push("/owner-dashboard")} style={{ marginTop: spacing.md }} /> : null}
           {messageError ? <Text style={styles.muted}>{messageError}</Text> : null}
 
           <Divider />
 
           {/* Highlights */}
-          <Highlight
-            icon={listing.verified_property ? "shield-checkmark-outline" : "shield-outline"}
-            title={listing.verified_property ? "Verified property" : "Verification pending"}
-            body={listing.verified_property ? "Ownership documents were checked by Zouza." : "The owner has not completed property verification yet."}
-          />
-          <Highlight icon="chatbubbles-outline" title="Direct contact with the owner" body="No agency in between. Ask anything and request a viewing in the chat." />
-          {listing.available_from ? (
-            <Highlight icon="calendar-outline" title={`Available from ${formatDate(listing.available_from)}`} body={listing.minimum_stay ? `Minimum stay ${listing.minimum_stay}${listing.maximum_stay ? `, up to ${listing.maximum_stay}` : ""}.` : "Move in as soon as you are ready."} />
+          {/* Each check stands for itself: knowing who someone is does not show the home is theirs. */}
+          {checks.length > 0 ? (
+            checks.map((c) => <Highlight key={c} icon="shield-checkmark-outline" title={t(badge[c])} body={t(`verified.${c}.body`)} />)
           ) : (
-            <Highlight icon="key-outline" title="Direct-owner sale" body="Zouza does not process payments or give legal, tax or financial advice." />
+            <Highlight icon="shield-outline" title={t("verified.none")} body={t("verified.none.body")} />
+          )}
+          {agent ? null : <Highlight icon="chatbubbles-outline" title={t("home.direct")} body={t("home.direct.body")} />}
+          {listing.available_from ? (
+            <Highlight icon="calendar-outline" title={t("home.availableFrom", { date: formatDate(listing.available_from) })} body={!listing.minimum_stay ? t("home.moveInReady") : listing.maximum_stay ? t("home.minMaxStay", { min: listing.minimum_stay, max: listing.maximum_stay }) : t("home.minStay", { min: listing.minimum_stay })} />
+          ) : !sale || agent ? null : (
+            <Highlight icon="key-outline" title={t("home.directSale")} body={t("home.directSale.body")} />
           )}
 
           <Divider />
 
           {/* Description */}
-          <Text style={styles.description} numberOfLines={descriptionExpanded ? undefined : 4}>{listing.description}</Text>
+          <Text style={[styles.description, ownWords]} numberOfLines={descriptionExpanded ? undefined : 4}>{listing.description}</Text>
           <Pressable onPress={() => setDescriptionExpanded((v) => !v)} style={styles.showMore}>
-            <Text style={styles.showMoreText}>{descriptionExpanded ? "Show less" : "Show more"}</Text>
-            <Ionicons name={descriptionExpanded ? "chevron-up" : "chevron-forward"} size={16} color={colors.text} />
+            <Text style={styles.showMoreText}>{t(descriptionExpanded ? "common.showLess" : "common.showMore")}</Text>
+            <Ionicons name={descriptionExpanded ? "chevron-up" : FORWARD_ICON} size={16} color={colors.text} />
           </Pressable>
 
           <Divider />
 
           {/* Amenities */}
-          <Text style={styles.sectionTitle}>What this place offers</Text>
+          <Text style={styles.sectionTitle}>{t("home.offers")}</Text>
           {amenities.slice(0, 6).map((a) => (
             <View key={a.label} style={styles.amenityRow}>
               <Ionicons name={a.icon} size={24} color={colors.text} />
@@ -292,7 +331,7 @@ export default function ListingDetailScreen() {
           </Collapsible>
           {amenities.length > 6 ? (
             <Button
-              label={allAmenities ? "Show fewer amenities" : `Show all ${amenities.length} amenities`}
+              label={allAmenities ? t("home.offers.fewer") : t("home.offers.all", { n: amenities.length })}
               variant="outline"
               onPress={() => setAllAmenities((v) => !v)}
               style={{ marginTop: spacing.md }}
@@ -301,62 +340,82 @@ export default function ListingDetailScreen() {
 
           <Divider />
 
+          <AmenitiesSection listing={listing} />
+          <OtherDetailsSection listing={listing} />
+          <RentToOwnSection listing={listing} />
+
+          {listing.floor_plan_url ? (
+            <>
+              <Text style={styles.sectionTitle}>{t("plan.title")}</Text>
+              {listing.floor_plan_model_status === "approved" ? (
+                <Button label={t("plan3d.open")} icon="open-outline" variant="outline" onPress={() => void openUrl(walkThroughOnWeb(listing.id))} style={{ marginBottom: spacing.md }} />
+              ) : null}
+              <Pressable onPress={() => setPlanOpen(true)} accessibilityRole="imagebutton" accessibilityLabel={t("plan.open")}>
+                <Image source={{ uri: listing.floor_plan_url }} style={styles.plan} contentFit="contain" transition={motion.image} />
+              </Pressable>
+              <Text style={[styles.muted, { marginTop: spacing.xs }]}>{t("plan.original")}</Text>
+              <Divider />
+            </>
+          ) : null}
+
           {/* Price details */}
-          <Text style={styles.sectionTitle}>Price details</Text>
+          <Text style={styles.sectionTitle}>{t("home.price")}</Text>
           {sale ? (
             <>
-              <PriceRow label="Asking price" value={formatMoney(listing.price_sale ?? 0)} />
-              <PriceRow label="Estimated purchase costs" value="10–13%" />
-              <PriceRow label="Zouza fee" value="€0" />
-              <View style={styles.priceTotalDivider} />
-              <PriceRow label="Total (excl. purchase costs)" value={formatMoney(listing.price_sale ?? 0)} emphasize />
+              <PriceRow label={t("home.askingPrice")} value={formatMoney(listing.price_sale ?? 0, currency)} />
+              <PriceRow label={t("home.purchaseCosts")} value={t("home.purchaseCosts.value")} />
+              <PriceRow label={t("home.zouzaFee")} value={formatMoney(0, currency)} />
             </>
           ) : (
             <>
-              <PriceRow label="Monthly rent" value={formatMoney(listing.price_monthly ?? 0)} />
-              <PriceRow label="Utilities (est.)" value={listing.utilities_monthly != null ? formatMoney(listing.utilities_monthly) : "—"} />
-              <PriceRow label="Deposit" value={listing.deposit != null ? formatMoney(listing.deposit) : "—"} />
-              <PriceRow label="Zouza fee" value="€0" />
-              <View style={styles.priceTotalDivider} />
-              <PriceRow label="Total due at move-in" value={formatMoney((listing.price_monthly ?? 0) + (listing.utilities_monthly ?? 0) + (listing.deposit ?? 0))} emphasize />
-              <Text style={styles.muted}>Every euro goes to the owner or comes back to you as the deposit.</Text>
+              {moveIn ? (
+                <MoveInDetails listing={listing} breakdown={moveIn} />
+              ) : (
+                <>
+                  <PriceRow label={t("rental.rent")} value={formatMoney(listing.price_monthly ?? 0, currency)} />
+                  <PriceRow label={t("home.utilities")} value={listing.utilities_monthly != null ? formatMoney(listing.utilities_monthly, currency) : "—"} />
+                  <PriceRow label={t("rental.deposit")} value={listing.deposit != null ? formatMoney(listing.deposit, currency) : "—"} />
+                  <Text style={styles.muted}>{t("moveIn.notDeclared")}</Text>
+                </>
+              )}
+              <PriceRow label={t("home.zouzaFee")} value={formatMoney(0, currency)} />
             </>
           )}
 
           <Divider />
 
           {/* Where you’ll be */}
-          <Text style={styles.sectionTitle}>Where you’ll be</Text>
-          <Text style={[styles.muted, { marginBottom: spacing.md }]}>{areaLabel}, {listing.country}. The exact address is shared once a viewing or stay is confirmed.</Text>
-          {center ? <ListingMap center={center} places={nearby} /> : null}
+          <Text style={styles.sectionTitle}>{t("home.where")}</Text>
+          <Text style={[styles.muted, { marginBottom: spacing.md }]}>{t("home.where.body", { area: areaLabel, country: listing.country })}</Text>
+          {center ? <ListingMap center={center} places={nearby} label={areaLabel} approximate={approximate} /> : null}
           <Pressable onPress={() => center && openUrl(showOnMapUrl(center, areaLabel))} style={styles.showMore}>
-            <Text style={styles.showMoreText}>Open in Maps</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.text} />
+            <Text style={styles.showMoreText}>{t("home.openInMaps")}</Text>
+            <Ionicons name={FORWARD_ICON} size={16} color={colors.text} />
           </Pressable>
-          <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>What’s nearby</Text>
-          {center ? <NearbyPlaces center={center} onPlaces={onPlaces} /> : null}
+          <Text style={[styles.sectionTitle, { marginTop: spacing.lg }]}>{t("home.nearby")}</Text>
+          {center ? <NearbyPlaces center={center} onPlaces={onPlaces} approximate={approximate} /> : null}
 
           <Divider />
 
           {/* How to get there */}
-          <Text style={styles.sectionTitle}>How to get there</Text>
+          <Text style={styles.sectionTitle}>{t("home.travel")}</Text>
           {center ? <TravelSection destination={center} destinationLabel={areaLabel} /> : null}
 
           <Divider />
 
           {/* FAQ */}
-          <Text style={styles.sectionTitle}>Things to know</Text>
+          <Text style={styles.sectionTitle}>{t("home.faq")}</Text>
           {listing.faq.map((item, i) => (
             <View key={item.question} style={[styles.faqRow, i === listing.faq.length - 1 && { borderBottomWidth: 0 }]}>
-              <Text style={styles.faqQ}>{item.question}</Text>
-              <Text style={styles.faqA}>{item.answer}</Text>
+              <Text style={[styles.faqQ, ownWords]}>{item.question}</Text>
+              <Text style={[styles.faqA, ownWords]}>{item.answer}</Text>
             </View>
           ))}
 
           <Divider />
 
-          <Text style={styles.sectionTitle}>Ask Suzi</Text>
-          <Text style={[styles.muted, { marginBottom: spacing.md }]}>Ask about this home. Suzi answers from what the owner told us.</Text>
+          <Text style={styles.sectionTitle}>{t("home.ask")}</Text>
+          <Text style={[styles.muted, { marginBottom: spacing.md }]}>{t("home.ask.body")}</Text>
           <PropertyAgentPanel listing={listing} />
 
         </View>
@@ -367,9 +426,9 @@ export default function ListingDetailScreen() {
         <BlurView tint="light" intensity={60} experimentalBlurMethod="dimezisBlurView" style={StyleSheet.absoluteFill} />
         <View style={styles.collapsedTint} />
         <View style={styles.collapsedRow}>
-          <IconButton icon="chevron-back" accessibilityLabel="Back" variant="plain" size={40} onPress={() => router.back()} />
+          <IconButton icon={BACK_ICON} accessibilityLabel={t("common.back")} variant="plain" size={40} onPress={() => router.back()} />
           <Text style={styles.collapsedTitle} numberOfLines={1}>{listing.title}</Text>
-          <IconButton icon={saved ? "heart" : "heart-outline"} accessibilityLabel={saved ? "Remove from wishlist" : "Save to wishlist"} selected={saved} variant="plain" size={40} color={saved ? colors.primary : colors.text} onPress={toggleSave} />
+          <IconButton icon={saved ? "heart" : "heart-outline"} accessibilityLabel={t(saved ? "home.unsave" : "home.save")} selected={saved} variant="plain" size={40} color={saved ? colors.primary : colors.text} onPress={toggleSave} />
         </View>
       </Animated.View>
 
@@ -383,12 +442,26 @@ export default function ListingDetailScreen() {
             {unit ? <Text style={styles.barPriceUnit}> {unit}</Text> : null}
           </Text>
           <Pressable disabled={!contactable} onPress={openBooking}>
-            <Text style={styles.barMeta}>{kind === "stay" ? "Select dates" : listing.available_from ? `Available ${formatDate(listing.available_from)}` : "Pick a viewing day"}</Text>
+            <Text style={styles.barMeta}>{kind === "stay" ? t("home.bar.dates") : listing.available_from ? t("home.bar.available", { date: formatDate(listing.available_from) }) : t("home.bar.viewing")}</Text>
           </Pressable>
         </View>
-        {contactable ? <Button label={bookingCopy[kind].cta} onPress={openBooking} style={{ minWidth: 150 }} /> : null}
+        {contactable ? <Button label={t(`home.cta.${kind}`)} onPress={openBooking} style={{ minWidth: 150 }} /> : null}
       </View>
 
+      <PhotoViewer
+        images={listing.images}
+        index={viewer}
+        onClose={(at) => {
+          setViewer(null);
+          setGalleryIndex(at);
+          gallery.current?.scrollTo({ x: at * width, animated: false });
+        }}
+      />
+      <PhotoViewer
+        images={listing.floor_plan_url ? [{ id: "plan", listing_id: listing.id, uri: listing.floor_plan_url, position: 0 }] : []}
+        index={planOpen ? 0 : null}
+        onClose={() => setPlanOpen(false)}
+      />
       <BookingSheet
         listing={listing}
         visible={bookingOpen}
@@ -413,7 +486,7 @@ function Highlight({ icon, title, body }: { icon: keyof typeof Ionicons.glyphMap
   return (
     <View style={styles.highlight}>
       <Ionicons name={icon} size={24} color={colors.text} style={{ marginTop: 2 }} />
-      <View style={{ flex: 1, marginLeft: spacing.md }}>
+      <View style={{ flex: 1, marginStart: spacing.md }}>
         <Text style={styles.highlightTitle}>{title}</Text>
         <Text style={styles.highlightBody}>{body}</Text>
       </View>
@@ -434,14 +507,18 @@ const styles = StyleSheet.create({
   stars: { flexDirection: "row", alignItems: "center", gap: 1, marginTop: 2 },
   safe: { flex: 1, backgroundColor: colors.bg },
   notFound: { padding: spacing.lg, ...typography.body, color: colors.text },
+  plan: { width: "100%", aspectRatio: 4 / 3, borderRadius: radius.sm, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border },
+  // Paging is counted from the left in every language, and so are the photos.
+  gallery: { direction: "ltr" },
   galleryControls: { position: "absolute", left: spacing.md, right: spacing.md, flexDirection: "row", justifyContent: "space-between" },
   galleryRight: { flexDirection: "row", gap: spacing.sm + 2 },
   galleryCounter: {
-    position: "absolute", bottom: spacing.md, right: spacing.md,
+    position: "absolute", bottom: spacing.md, end: spacing.md,
     backgroundColor: colors.overlayPill, borderRadius: radius.xs, paddingVertical: 4, paddingHorizontal: spacing.sm + 2,
   },
   galleryCounterText: { ...typography.microBold, color: colors.white },
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg },
+  tag: { marginBottom: spacing.sm },
   title: { ...typography.h2, color: colors.text },
   subtitle: { ...typography.body, color: colors.text, marginTop: spacing.sm },
   specs: { ...typography.small, color: colors.textSecondary, marginTop: 2 },

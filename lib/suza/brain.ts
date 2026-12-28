@@ -1,19 +1,23 @@
-import type { Intent, SearchCriteria, SearchTarget } from "../../types/search";
+import type { Intent, RentalDuration, SearchCriteria, SearchTarget } from "../../types/search";
 import { ensureAiConsent } from "../ai/consent";
 import type { SuzaAction, SuzaPlan } from "./actions";
 import { validateActions } from "./actions";
-import { parseUtterance, type ParsedUtterance } from "./parse";
-import { nextQuestion } from "./questions";
+import { maybePlace, readsAsEnglish } from "./language";
+import { parseUtterance, type Note, type ParsedUtterance } from "./parse";
+import { nextQuestion, type Question } from "./questions";
 import { geocode } from "../geo/geocode";
 import { parseDateRange } from "./dates";
 import { suzaEndpointReady, suzaUrl } from "./api";
+import { getLocale, t } from "../i18n/native";
+import { currentFormat } from "../i18n/useFormat";
 
 /**
  * Turns a user message into words plus typed actions.
  *
  * Two planners share one contract:
  *  - local: the deterministic parser + question policy below, always
- *    available, no keys.
+ *    available, no keys. It understands English; in other languages it only
+ *    knows her own answer buttons and place names, and says so.
  *  - remote: POST zouza.ai/api/suza/plan (the server holds the model key),
  *    returning the same { reply, actions, question } shape. Its actions are
  *    validated before use, and any failure falls back to local.
@@ -35,12 +39,13 @@ export interface BrainContext {
 // configured; EXPO_PUBLIC_SUZA_REMOTE_PLANNER=false forces the on-device parser.
 const REMOTE_DISABLED = process.env.EXPO_PUBLIC_SUZA_REMOTE_PLANNER === "false";
 
-export async function planTurn(message: string, ctx: BrainContext): Promise<SuzaPlan> {
+/** `tapped`: the message is one of her own answer buttons, which carry English commands. */
+export async function planTurn(message: string, ctx: BrainContext, tapped = false): Promise<SuzaPlan> {
   if (!REMOTE_DISABLED && (await suzaEndpointReady("/api/suza/plan")) && (await ensureAiConsent())) {
     const remote = await planRemotely(message, ctx);
     if (remote) return remote;
   }
-  return planLocally(message, ctx);
+  return planLocally(message, ctx, tapped);
 }
 
 async function planRemotely(message: string, ctx: BrainContext): Promise<SuzaPlan | null> {
@@ -52,7 +57,8 @@ async function planRemotely(message: string, ctx: BrainContext): Promise<SuzaPla
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ message, context: ctx }),
+      // `language`: what she should answer in. A server that doesn't know the field ignores it.
+      body: JSON.stringify({ message, language: getLocale(), context: ctx }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -68,64 +74,94 @@ async function planRemotely(message: string, ctx: BrainContext): Promise<SuzaPla
 
 // ------------------------------------------------------------------ local
 
-const intentWord: Record<Exclude<Intent, "list">, string> = { buy: "buy", rent: "rent", stay: "stay in" };
+const placeOf = (target: SearchTarget) => target.label.split(",")[0];
+/** A list in the language's own way: "a, b and c". */
+const listOf = (parts: string[]) => parts.join(", ");
 
+/** What she is looking for, as a plain list: it reads naturally in every language, where one built sentence would not. */
 function describe(c: SearchCriteria, intent: Intent | null): string {
-  const bits: string[] = [];
-  if (c.pets) bits.push("pet-friendly");
-  if (c.bedroomsMin) bits.push(`${c.bedroomsMin}-bedroom`);
-  if (c.propertyTypes?.length) bits.push(c.propertyTypes.length === 1 ? pluralType(c.propertyTypes[0]) : "homes");
-  else bits.push("homes");
-  let s = bits.join(" ");
-  if (c.pool) s += " with a pool";
-  if (c.seaView) s += (c.pool ? " and" : " with") + " sea views";
-  if (c.garage) s += " with parking";
-  if (c.furnished) s += ", furnished";
-  for (const d of c.distance ?? []) s += ` near the ${d.label ?? labelFor(d.to)}`;
-  if (c.target) s += ` in ${c.target.label.split(",")[0]}`;
-  if (c.budgetMax) s += ` for up to €${c.budgetMax.toLocaleString("en-GB")}${intent === "buy" ? "" : " a month"}`;
-  else if (c.budgetMin) s += ` from €${c.budgetMin.toLocaleString("en-GB")}${intent === "buy" ? "" : " a month"}`;
-  return s;
+  const format = currentFormat();
+  const money = (kind: "upTo" | "from", value: number) => t(`say.${kind}${intent === "buy" ? "" : "Monthly"}`, { price: format.price(value) });
+  const parts = [c.propertyTypes?.length ? c.propertyTypes.map((type) => t(`type.${type}`)).join(" / ") : t("say.homes")];
+  if (c.bedroomsMin) parts.push(format.count("count.bedrooms", c.bedroomsMin));
+  if (c.pets) parts.push(t("say.with.pets"));
+  if (c.pool) parts.push(t("say.with.pool"));
+  if (c.seaView) parts.push(t("say.with.seaView"));
+  if (c.garage) parts.push(t("say.with.parking"));
+  if (c.furnished) parts.push(t("say.with.furnished"));
+  for (const d of c.distance ?? []) parts.push(d.to === "place" && !d.label ? t("say.near.center") : t(`say.near.${d.to}`, { place: d.label ?? "" }));
+  if (c.target) parts.push(t("say.in", { place: placeOf(c.target) }));
+  if (c.budgetMax) parts.push(money("upTo", c.budgetMax));
+  else if (c.budgetMin) parts.push(money("from", c.budgetMin));
+  return listOf(parts);
 }
 
-function pluralType(t: string) {
-  return t === "studio" ? "studios" : `${t}s`;
-}
-
-function labelFor(kind: string) {
-  return kind === "sea" ? "coast" : kind === "center" ? "centre" : kind;
-}
+const ask = (intent: Intent | null, criteria: SearchCriteria, asked: string[], showAll: boolean): Question | undefined =>
+  nextQuestion(intent, criteria, asked, showAll, t, currentFormat().price) ?? undefined;
 
 function listingReply(parsed: ParsedUtterance): SuzaPlan {
   const purpose = parsed.listing?.purpose ?? "rent_out";
   const duration = parsed.listing?.duration;
   if (purpose === "rent_out" && !duration) {
     return {
-      reply: "Lovely — let's get your place listed. Is it a short-term holiday let, a seasonal rental, or a long-term tenancy?",
+      reply: t("say.listing.start"),
       actions: [{ type: "setIntent", intent: "list" }],
       question: {
         key: "rentalCategory",
-        text: "Which rental category applies?",
+        text: t("ask.rental"),
         options: [
-          { label: "Short-term", value: "rent it out short-term" },
-          { label: "Seasonal", value: "rent it out seasonally" },
-          { label: "Long-term", value: "rent it out long-term" },
+          { label: t("ask.rental.short"), value: "rent it out short-term" },
+          { label: t("ask.rental.seasonal"), value: "rent it out seasonally" },
+          { label: t("ask.rental.long"), value: "rent it out long-term" },
         ],
       },
     };
   }
   return {
-    reply: purpose === "sell"
-      ? "Great — I'll open the listing builder. Add a few photos and I'll write the sales exposé for you."
-      : `Great — I'll open the listing builder for a ${duration === "short" ? "short-term" : duration === "seasonal" ? "seasonal" : "long-term"} rental. Add a few photos and I'll take it from there.`,
+    reply: t(purpose === "sell" ? "say.listing.sell" : "say.listing.rent"),
     actions: [{ type: "setIntent", intent: "list" }, { type: "openUpload", purpose, duration }],
   };
 }
 
-export async function planLocally(message: string, ctx: BrainContext): Promise<SuzaPlan> {
+const SETTLEMENTS = new Set(["city", "town", "village", "district", "suburb", "locality", "neighbourhood", "county", "state", "region", "country", "place"]);
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+/**
+ * Offline, and not in English: the parser would only misread it. A place name is still a place
+ * name, though; it counts when the map knows a town of exactly that name.
+ */
+async function planUnread(message: string, ctx: BrainContext): Promise<SuzaPlan> {
+  const found = maybePlace(message) ? await geocode(message) : null;
+  const target = found && (found.source === "local" || SETTLEMENTS.has(found.kind)) && plain(placeOf(found)) === plain(message.split(",")[0]) ? found : null;
+  const criteria = target ? { ...ctx.criteria, target } : ctx.criteria;
+  return {
+    reply: target ? t("say.searching", { what: describe(criteria, ctx.intent) }) : t("say.offline"),
+    actions: target ? [{ type: "setTarget", target }, { type: "moveMap", bounds: target.bounds }] : [],
+    question: ask(ctx.intent, criteria, ctx.asked, ctx.showAll),
+  };
+}
+
+/** One spoken answer, for screens that ask their own questions (the intro). Empty when it can't be made out. */
+export async function understand(heard: string, intent: Intent | null): Promise<{ intent?: Intent; purpose?: "sell" | "rent_out"; duration?: RentalDuration; target?: SearchTarget }> {
+  const context: BrainContext = {
+    intent, criteria: { currency: "EUR" }, asked: [], showAll: false, userLocationLabel: null, resultCount: null, selectedListingId: null, resultIds: [],
+  };
+  if (REMOTE_DISABLED || !(await suzaEndpointReady("/api/suza/plan")) || !(await ensureAiConsent())) return {};
+  const plan = await planRemotely(heard, context);
+  const out: Awaited<ReturnType<typeof understand>> = {};
+  for (const a of plan?.actions ?? []) {
+    if (a.type === "setIntent") out.intent = a.intent;
+    if (a.type === "setTarget") out.target = a.target;
+    if (a.type === "openUpload") Object.assign(out, { intent: "list", purpose: a.purpose, duration: a.duration });
+  }
+  return out;
+}
+
+export async function planLocally(message: string, ctx: BrainContext, tapped = false): Promise<SuzaPlan> {
+  if (!readsAsEnglish(message, getLocale(), tapped)) return planUnread(message, ctx);
   const parsed = parseUtterance(message);
   const actions: SuzaAction[] = [];
-  const notes: string[] = [...parsed.notes];
+  const notes: Note[] = [...parsed.notes];
   let intent = ctx.intent;
 
   // Owners go straight to the existing builder.
@@ -166,7 +202,7 @@ export async function planLocally(message: string, ctx: BrainContext): Promise<S
       patch.distance = [...(patch.distance ?? []), { to: "place", maxKm: parsed.anchoredDistance.maxKm, point: anchor.point, label: anchor.label.split(",")[0] }];
       if (!target) actions.push({ type: "moveMap", point: anchor.point, halfSizeKm: Math.max(parsed.anchoredDistance.maxKm * 1.3, 2) });
       if (parsed.anchoredDistance.note) notes.push(parsed.anchoredDistance.note);
-    } else notes.push(`I couldn't place "${parsed.anchoredDistance.query}" on the map.`);
+    } else notes.push({ key: "unplaced", params: { place: parsed.anchoredDistance.query } });
   }
   if (Object.keys(patch).length) actions.push({ type: "setFilters", patch });
 
@@ -180,33 +216,29 @@ export async function planLocally(message: string, ctx: BrainContext): Promise<S
   const merged: SearchCriteria = parsed.clearFilters
     ? { currency: "EUR", intent: ctx.criteria.intent, target: target ?? ctx.criteria.target, ...patch }
     : { ...ctx.criteria, ...patch, target: parsed.flexibleLocation ? undefined : target ?? ctx.criteria.target };
-  const asked = parsed.yesNo !== undefined && ctx.asked.length ? ctx.asked : ctx.asked;
   const changedSomething = Object.keys(patch).length > 0 || !!target || parsed.clearFilters || parsed.flexibleLocation;
 
   let reply: string;
-  if (parsed.showSaved) reply = "Here are the homes you've saved.";
-  else if (parsed.saveSearch) reply = "Saved. I'll keep these preferences for next time.";
-  else if (parsed.openFirst) reply = "Opening it now.";
-  else if (locationFailed) reply = `I couldn't find "${locationFailed}" on the map. Could you try the city or a nearby town?`;
-  else if (parsed.showAll) reply = `Sure — here's everything${intent && intent !== "list" ? ` to ${intentWord[intent]}` : ""}${merged.target ? ` around ${merged.target.label.split(",")[0]}` : ""}, no filters.`;
-  else if (parsed.clearFilters) reply = "Done, I've cleared your filters." + (merged.target ? ` Still looking around ${merged.target.label.split(",")[0]}.` : "");
+  if (parsed.showSaved) reply = t("say.saved");
+  else if (parsed.saveSearch) reply = t("say.searchSaved");
+  else if (parsed.openFirst) reply = t("say.opening");
+  else if (locationFailed) reply = t("say.notFound", { place: locationFailed });
+  else if (parsed.showAll) reply = merged.target ? t("say.showAllAround", { place: placeOf(merged.target) }) : t("say.showAll");
+  else if (parsed.clearFilters) reply = t("say.cleared");
   else if (changedSomething && intent && intent !== "list") {
-    const verb = intentWord[intent];
-    reply = `Got it! I'll look for ${describe(merged, intent)} to ${verb}.`;
-    if (parsed.flexibleLocation) reply = `No problem, I'll search everywhere. Looking for ${describe(merged, intent)}.`;
-    reply += " Let me show you what's available.";
+    reply = t("say.searching", { what: describe(merged, intent) });
   } else if (parsed.intent) {
-    reply = intent === "buy" ? "Buying it is." : intent === "stay" ? "A short stay, lovely." : "Renting, got it.";
+    reply = t(intent === "buy" ? "say.buying" : intent === "stay" ? "say.staying" : "say.renting");
   } else if (parsed.yesNo === false && ctx.asked.length) {
-    reply = "No problem.";
+    reply = t("say.noProblem");
     if (ctx.asked[ctx.asked.length - 1] === "pets") actions.push({ type: "setFilters", patch: { pets: false } });
-  } else reply = "I'm here to help you find a home. Tell me a city, a budget, how many bedrooms, or anything else that matters.";
+  } else reply = t("say.help");
 
-  if (notes.length) reply += ` I'll keep ${notes.join(", ")} in mind.`;
+  if (notes.length) reply += ` ${t("say.notes", { what: listOf(notes.map((n) => t(`say.note.${n.key}`, n.params))) })}`;
 
   // One follow-up question, only if we're not about to leave the map.
   const showAll = ctx.showAll || !!parsed.showAll;
-  const question = parsed.openFirst || parsed.showSaved ? undefined : nextQuestion(intent, merged, asked, showAll) ?? undefined;
+  const question = parsed.openFirst || parsed.showSaved ? undefined : ask(intent, merged, ctx.asked, showAll);
 
-  return { reply, actions, question: question ?? undefined };
+  return { reply, actions, question };
 }

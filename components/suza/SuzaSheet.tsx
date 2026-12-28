@@ -4,12 +4,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import Animated, { Easing, FadeIn, FadeInUp, FadeOut, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { colors, layout, motion, radius, shadow, spacing, typography } from "../../constants/theme";
+import { brand, colors, layout, motion, radius, shadow, spacing, typography } from "../../constants/theme";
 import { ZMark } from "../brand/ZMark";
 import { PressableScale } from "../ui/PressableScale";
 import { useDiscovery } from "../../lib/store/discovery";
+import { useT } from "../../lib/i18n/native";
 import { haptic } from "../../lib/ui/haptics";
 import type { useSuza } from "../../lib/suza/useSuza";
+import { VoiceControls } from "./VoiceControls";
 
 type Suza = ReturnType<typeof useSuza>;
 
@@ -19,14 +21,15 @@ interface SuzaSheetProps {
   onClose: () => void;
 }
 
-const stateLabel = { idle: "Ask me anything", listening: "Listening… tap ✓ when you're done", thinking: "Thinking…", speaking: "Speaking" } as const;
+const stateLabel = { idle: "sheet.state.idle", listening: "sheet.state.listening", thinking: "sheet.state.thinking", speaking: "sheet.state.speaking" } as const;
 
 /**
- * Suza's conversation panel: a compact bottom sheet over the map that
+ * Zouza's conversation panel: a compact bottom sheet over the map that
  * expands to full height when dragged or when the keyboard is up. Messages,
- * tap-to-answer options, mic, text input, mute and stop live here.
+ * tap-to-answer options, voice mode, text input and stop live here.
  */
 export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
+  const t = useT();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const messages = useDiscovery((s) => s.messages);
@@ -60,17 +63,11 @@ export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
   const last = messages[messages.length - 1];
   const options = last?.role === "suza" ? last.options : undefined;
 
-  async function submit(text?: string) {
-    const value = (text ?? input).trim();
+  async function submit() {
+    const value = input.trim();
     if (!value) return;
     setInput("");
     await suza.send(value);
-  }
-
-  async function onMic() {
-    if (suza.state === "listening") await suza.stopListening();
-    else if (suza.state === "speaking") await suza.interrupt();
-    else await suza.startListening();
   }
 
   return (
@@ -79,19 +76,32 @@ export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
       <View style={styles.tint} />
 
       <View style={styles.header}>
-        <PressableScale pressedScale={0.95} onPress={() => setExpanded((v) => !v)} style={styles.handleArea} hitSlop={10}>
+        <PressableScale pressedScale={0.95} onPress={() => setExpanded((v) => !v)} style={styles.handleArea} hitSlop={10} accessibilityRole="button" accessibilityLabel={t(expanded ? "sheet.smaller" : "sheet.larger")}>
           <View style={styles.handle} />
         </PressableScale>
         <View style={styles.headerRow}>
           <View style={styles.orbSmall}><ZMark size={14} color={colors.white} /></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>Suza</Text>
-            <Text style={styles.status}>{suza.state === "listening" && suza.partial ? suza.partial : stateLabel[suza.state]}</Text>
+            <Text style={styles.name}>{brand.assistant}</Text>
+            <Text style={styles.status}>{t(suza.state === "idle" && suza.voice.muted ? "voice.phase.muted" : stateLabel[suza.state])}</Text>
           </View>
-          <PressableScale pressedScale={0.9} hitSlop={6} onPress={() => { haptic.select(); setVoice({ speak: !voice.speak }); if (voice.speak) void suza.interrupt(); }} style={styles.iconButton}>
+          {suza.state === "speaking" ? (
+            <PressableScale pressedScale={0.9} hitSlop={6} onPress={() => void suza.interrupt()} accessibilityRole="button" accessibilityLabel={t("voice.stopSpeaking")} style={styles.iconButton}>
+              <Ionicons name="stop" size={16} color={colors.text} />
+            </PressableScale>
+          ) : null}
+          <PressableScale
+            pressedScale={0.9}
+            hitSlop={6}
+            accessibilityRole="switch"
+            accessibilityLabel={t("voice.replies")}
+            accessibilityState={{ checked: voice.speak }}
+            onPress={() => { haptic.select(); setVoice({ speak: !voice.speak }); if (voice.speak) void suza.interrupt(); }}
+            style={styles.iconButton}
+          >
             <Ionicons name={voice.speak ? "volume-high-outline" : "volume-mute-outline"} size={18} color={colors.text} />
           </PressableScale>
-          <PressableScale pressedScale={0.9} hitSlop={6} onPress={onClose} style={styles.iconButton}>
+          <PressableScale pressedScale={0.9} hitSlop={6} onPress={onClose} accessibilityRole="button" accessibilityLabel={t("sheet.close")} style={styles.iconButton}>
             <Ionicons name="chevron-down" size={20} color={colors.text} />
           </PressableScale>
         </View>
@@ -99,7 +109,7 @@ export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
 
       <ScrollView ref={scrollRef} style={styles.messages} contentContainerStyle={styles.messagesContent} keyboardShouldPersistTaps="handled">
         {messages.length === 0 ? (
-          <Text style={styles.hint}>Tell me where you want to live, your budget, how many bedrooms, or just say “show me everything”.</Text>
+          <Text style={styles.hint}>{t("sheet.hint")}</Text>
         ) : null}
         {messages.map((m) => (
           <Animated.View key={m.id} entering={FadeInUp.duration(220)} style={[styles.bubble, m.role === "user" ? styles.bubbleUser : styles.bubbleSuza]}>
@@ -114,20 +124,28 @@ export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
         {options?.length ? (
           <View style={styles.options}>
             {options.map((o) => (
-              <PressableScale key={o.label} pressedScale={0.95} onPress={() => { haptic.select(); void submit(o.value); }} style={styles.option}>
+              <PressableScale key={o.label} pressedScale={0.95} onPress={() => { haptic.select(); void suza.send(o.value, { tapped: o.label }); }} style={styles.option}>
                 <Text style={styles.optionText}>{o.label}</Text>
               </PressableScale>
             ))}
           </View>
         ) : null}
-        {suza.error ? <Text style={styles.error}>{suza.error}</Text> : null}
+        {suza.error ? (
+          <View style={styles.errorRow} accessibilityRole="alert">
+            <Ionicons name="alert-circle" size={14} color={colors.error} />
+            <Text style={styles.error}>{suza.error}</Text>
+          </View>
+        ) : null}
       </ScrollView>
 
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={tabBarHeight}>
+        {suza.voice.isOpen ? (
+          <VoiceControls voice={suza.voice} onOpen={() => void suza.startListening()} onInterrupt={() => void suza.interrupt()} showError={false} style={styles.voiceRow} />
+        ) : null}
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder={suza.voiceInputAvailable ? "Type, or tap the mic and talk" : "Type to Suza"}
+            placeholder={t(suza.voiceInputAvailable ? "sheet.placeholder.voice" : "sheet.placeholder")}
             placeholderTextColor={colors.textSecondary}
             value={input}
             onChangeText={setInput}
@@ -136,18 +154,21 @@ export function SuzaSheet({ suza, open, onClose }: SuzaSheetProps) {
             returnKeyType="send"
           />
           {input.trim() ? (
-            <PressableScale pressedScale={0.9} onPress={() => submit()} style={[styles.mic, styles.send]}>
+            <PressableScale pressedScale={0.9} onPress={() => submit()} accessibilityRole="button" accessibilityLabel={t("sheet.send")} style={styles.mic}>
               <Ionicons name="arrow-up" size={20} color={colors.white} />
             </PressableScale>
-          ) : (
+          ) : suza.voice.isOpen ? null : (
             <PressableScale
               pressedScale={0.9}
               haptics
-              onPress={onMic}
-              disabled={!suza.voiceInputAvailable && suza.state !== "speaking"}
-              style={[styles.mic, suza.state === "listening" && styles.micActive, !suza.voiceInputAvailable && suza.state !== "speaking" && styles.micDisabled]}
+              onPress={() => void suza.startListening()}
+              disabled={!suza.voiceInputAvailable}
+              accessibilityRole="button"
+              accessibilityLabel={t("voice.open")}
+              accessibilityState={{ disabled: !suza.voiceInputAvailable }}
+              style={[styles.mic, !suza.voiceInputAvailable && styles.micDisabled]}
             >
-              <Ionicons name={suza.state === "speaking" ? "stop" : suza.state === "listening" ? "checkmark" : "mic"} size={20} color={colors.white} />
+              <Ionicons name={suza.voiceInputAvailable ? "mic" : "mic-off"} size={20} color={colors.white} />
             </PressableScale>
           )}
         </View>
@@ -174,19 +195,19 @@ const styles = StyleSheet.create({
   messagesContent: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.sm },
   hint: { ...typography.small, color: colors.textSecondary, paddingVertical: spacing.sm },
   bubble: { paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, borderRadius: radius.lg, maxWidth: "88%" },
-  bubbleSuza: { backgroundColor: colors.white, alignSelf: "flex-start", borderBottomLeftRadius: radius.xs, borderWidth: 1, borderColor: colors.divider },
-  bubbleUser: { backgroundColor: colors.text, alignSelf: "flex-end", borderBottomRightRadius: radius.xs },
+  bubbleSuza: { backgroundColor: colors.white, alignSelf: "flex-start", borderBottomStartRadius: radius.xs, borderWidth: 1, borderColor: colors.divider },
+  bubbleUser: { backgroundColor: colors.primary, alignSelf: "flex-end", borderBottomEndRadius: radius.xs },
   bubbleTextSuza: { ...typography.body, fontSize: 15, lineHeight: 21, color: colors.text },
   bubbleTextUser: { ...typography.body, fontSize: 15, lineHeight: 21, color: colors.white },
   options: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingTop: spacing.xs },
-  option: { borderWidth: 1, borderColor: colors.text, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: colors.white },
-  optionText: { ...typography.smallBold, color: colors.text },
-  error: { ...typography.micro, color: colors.error, paddingTop: spacing.xs },
+  option: { borderWidth: 1, borderColor: colors.primary, borderRadius: radius.pill, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: colors.white },
+  optionText: { ...typography.smallBold, color: colors.primaryDark },
+  errorRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingTop: spacing.xs },
+  error: { ...typography.micro, color: colors.error, flexShrink: 1 },
+  voiceRow: { paddingHorizontal: spacing.sm },
   inputRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm },
   input: { flex: 1, height: 46, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: spacing.md, backgroundColor: colors.white, color: colors.text, ...typography.body, fontSize: 15 },
   mic: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
-  micActive: { backgroundColor: colors.success },
-  micDisabled: { backgroundColor: colors.textTertiary },
-  send: { backgroundColor: colors.text },
+  micDisabled: { backgroundColor: colors.disabled },
   voiceHint: { ...typography.micro, color: colors.textSecondary, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
 });

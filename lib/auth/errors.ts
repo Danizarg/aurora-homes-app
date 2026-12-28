@@ -1,20 +1,11 @@
-// The one sentence a person sees for each thing that can go wrong with their account.
+// The message for each thing that can go wrong with an account, as a message key.
 // Codes are Supabase Auth's error codes, plus "network" and "not_configured" from lib/auth/core.
 
-const MESSAGES: Record<string, string> = {
-  invalid_credentials: "That email and password don't match. Try again or reset your password.",
-  email_not_confirmed: "Confirm your email first. We sent you a link when you signed up.",
-  user_already_exists: "There's already an account with that email. Log in instead.",
-  weak_password: "Choose a stronger password: at least 8 characters.",
-  same_password: "Choose a password you haven't used before.",
-  over_email_send_rate_limit: "Too many emails just now. Try again in a few minutes.",
-  over_request_rate_limit: "Too many tries just now. Wait a minute and try again.",
-  otp_expired: "This link has expired or was already used. We can send you a new one.",
-  email_address_invalid: "That email address doesn't look right.",
-  network: "Can't reach Zouza right now. Check your connection and try again.",
-  not_configured: "Accounts aren't available in this version of the app.",
-};
+const KNOWN = new Set([
+  "invalid_credentials", "email_not_confirmed", "user_already_exists", "weak_password", "same_password", "over_email_send_rate_limit",
+  "over_request_rate_limit", "otp_expired", "email_address_invalid", "network", "not_configured",
+]);
 
-export function authErrorMessage(code: string): string {
-  return MESSAGES[code] ?? "Something went wrong. Please try again.";
+export function authErrorKey(code: string): string {
+  return `account.error.${KNOWN.has(code) ? code : "other"}`;
 }

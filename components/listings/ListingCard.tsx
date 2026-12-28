@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring } from "react-native-reanimated";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,8 +7,10 @@ import { router } from "expo-router";
 import { colors, motion, radius, shadow, spacing, typography } from "../../constants/theme";
 import type { Listing } from "../../types";
 import { Badge } from "../ui/Badge";
+import { EditedLabel } from "../listing/EditedLabel";
 import { PressableScale } from "../ui/PressableScale";
 import { haptic } from "../../lib/ui/haptics";
+import { useT } from "../../lib/i18n/native";
 import { formatRating, headlineFor, highlightFor, isGuestFavourite, priceParts, specsLine } from "../../lib/listings/presentation";
 
 interface ListingCardProps {
@@ -24,6 +26,8 @@ interface ListingCardProps {
  * the whole card squeezes softly when pressed.
  */
 export const ListingCard = memo(function ListingCard({ listing, saved, onToggleSave }: ListingCardProps) {
+  // Also redraws the card, whose texts follow the language.
+  const t = useT();
   const [index, setIndex] = useState(0);
   // Photos load as far as one page past the furthest one seen, never all at
   // once: a feed of cards used to fetch and decode every photo of every home
@@ -53,13 +57,10 @@ export const ListingCard = memo(function ListingCard({ listing, saved, onToggleS
           >
             {listing.images.map((image, i) =>
               i <= loadedThrough ? (
-                <Image
-                  key={image.id}
-                  source={{ uri: image.uri }}
-                  style={{ width, height: width }}
-                  contentFit="cover"
-                  transition={motion.image}
-                />
+                <View key={image.id} style={{ width, height: width }}>
+                  <Image source={{ uri: image.uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={motion.image} />
+                  <EditedLabel kind={image.kind} style={styles.edited} />
+                </View>
               ) : (
                 // Holds the page's place in the carousel until its photo is wanted.
                 <View key={image.id} style={{ width, height: width }} />
@@ -68,7 +69,7 @@ export const ListingCard = memo(function ListingCard({ listing, saved, onToggleS
           </ScrollView>
         ) : null}
 
-        {isGuestFavourite(listing) ? <Badge label="Guest favourite" style={styles.badge} /> : null}
+        {isGuestFavourite(listing) ? <Badge label={t("listing.guestFavourite")} style={styles.badge} /> : null}
 
         <HeartButton saved={saved} onPress={onToggleSave ? () => onToggleSave(listing.id) : undefined} />
 
@@ -110,6 +111,7 @@ interface CompactListingCardProps extends ListingCardProps {
  * Marbella"): square photo, headline, "€1,200 month · ★ 4.92".
  */
 export function CompactListingCard({ listing, saved, onToggleSave, width }: CompactListingCardProps) {
+  const t = useT();
   const { amount, unit } = priceParts(listing);
   return (
     <PressableScale pressedScale={0.97} style={[styles.compact, { width }]} onPress={() => router.push(`/listing/${listing.id}`)}>
@@ -121,7 +123,8 @@ export function CompactListingCard({ listing, saved, onToggleSave, width }: Comp
           contentFit="cover"
           transition={motion.image}
         />
-        {isGuestFavourite(listing) ? <Badge label="Guest favourite" style={styles.badgeCompact} /> : null}
+        <EditedLabel kind={listing.images[0]?.kind} style={styles.editedCompact} />
+        {isGuestFavourite(listing) ? <Badge label={t("listing.guestFavourite")} style={styles.badgeCompact} /> : null}
         <View style={styles.heartCompact}>
           <HeartButton saved={saved} onPress={onToggleSave ? () => onToggleSave(listing.id) : undefined} size={22} />
         </View>
@@ -136,7 +139,7 @@ export function CompactListingCard({ listing, saved, onToggleSave, width }: Comp
 }
 
 /** Airbnb's heart: outlined white over a translucent fill, pops and ticks when saved. */
-export function HeartButton({ saved, onPress, size = 24 }: { saved?: boolean; onPress?: () => void; size?: number }) {
+export function HeartButton({ saved, onPress, size = 24, style }: { saved?: boolean; onPress?: () => void; size?: number; style?: StyleProp<ViewStyle> }) {
   const scale = useSharedValue(1);
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
 
@@ -148,7 +151,7 @@ export function HeartButton({ saved, onPress, size = 24 }: { saved?: boolean; on
   }
 
   return (
-    <Pressable style={styles.heart} onPress={handlePress} hitSlop={10} disabled={!onPress}>
+    <Pressable style={[styles.heart, style]} onPress={handlePress} hitSlop={10} disabled={!onPress}>
       <Animated.View style={[styles.heartInner, animated]}>
         <Ionicons name="heart" size={size} color={saved ? colors.primary : "rgba(0,0,0,0.5)"} style={StyleSheet.absoluteFill} />
         <Ionicons name="heart-outline" size={size} color={colors.white} />
@@ -167,12 +170,16 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: colors.bgSecondary,
   },
-  carousel: { flex: 1 },
-  badge: { position: "absolute", top: spacing.md, left: spacing.md },
-  badgeCompact: { position: "absolute", top: spacing.sm + 2, left: spacing.sm + 2, paddingVertical: 4, paddingHorizontal: spacing.sm },
-  heart: { position: "absolute", top: spacing.md - 2, right: spacing.md - 2, width: 28, height: 28, alignItems: "center", justifyContent: "center" },
+  // Pages are counted from the left in every language.
+  carousel: { flex: 1, direction: "ltr" },
+  badge: { position: "absolute", top: spacing.md, start: spacing.md },
+  badgeCompact: { position: "absolute", top: spacing.sm + 2, start: spacing.sm + 2, paddingVertical: 4, paddingHorizontal: spacing.sm },
+  // Above the dots.
+  edited: { bottom: spacing.xl },
+  editedCompact: { start: spacing.sm, bottom: spacing.sm },
+  heart: { position: "absolute", top: spacing.md - 2, end: spacing.md - 2, width: 28, height: 28, alignItems: "center", justifyContent: "center" },
   heartInner: { alignItems: "center", justifyContent: "center" },
-  heartCompact: { position: "absolute", top: 0, right: 0 },
+  heartCompact: { position: "absolute", top: 0, end: 0 },
   dots: {
     position: "absolute", bottom: spacing.md, left: 0, right: 0,
     flexDirection: "row", justifyContent: "center", gap: 5,
@@ -188,7 +195,7 @@ const styles = StyleSheet.create({
   price: { marginTop: spacing.sm - 2 },
   priceAmount: { ...typography.smallBold, fontSize: 15, color: colors.text },
   priceUnit: { ...typography.small, color: colors.text },
-  compact: { marginRight: spacing.md - 4 },
+  compact: { marginEnd: spacing.md - 4 },
   compactImage: { borderRadius: radius.md },
   compactTitle: { ...typography.smallMedium, color: colors.text, marginTop: spacing.sm },
   compactMeta: { ...typography.micro, fontSize: 13, color: colors.textSecondary, marginTop: 2 },

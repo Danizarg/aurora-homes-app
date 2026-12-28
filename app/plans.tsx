@@ -21,8 +21,8 @@ import {
   type StorePlan,
 } from "../lib/billing/purchases";
 import { usePlan } from "../lib/billing/usePlan";
-
-const homes = (n: number) => (n === 1 ? "1 live home" : `${n} live homes`);
+import { useT } from "../lib/i18n/native";
+import { useFormat } from "../lib/i18n/useFormat";
 
 /**
  * Your plan. Plans are bought here with Apple's in-app purchase and billed by Apple. A plan
@@ -30,6 +30,8 @@ const homes = (n: number) => (n === 1 ? "1 live home" : `${n} live homes`);
  * to buy on this screen, so nobody pays twice.
  */
 export default function PlansScreen() {
+  const t = useT();
+  const format = useFormat();
   const session = useSession();
   const userId = session.status === "signedIn" ? session.userId : null;
   const { plan, loading, refresh } = usePlan();
@@ -62,27 +64,33 @@ export default function PlansScreen() {
     };
   }, [userId, reload]);
 
+  /** "2 live homes, up to 20 photos on each." */
+  const allows = (p: PlanInfo) =>
+    t("plans.allows", { homes: p.listings > 1000 ? t("plans.unlimited") : format.count("count.liveHomes", p.listings), photos: format.count("count.photosEach", p.photos) });
+  // The paid plans' names are brand names; only "Free" is a word.
+  const nameOf = (p: PlanInfo) => (p.id === "free" ? t("plans.free") : p.name);
+
   async function afterChange(thanks: string) {
     const synced = await syncPlan();
     await refresh();
     setReload((n) => n + 1);
-    setNote(synced ? thanks : `${thanks} It can take a minute to show here.`);
+    setNote(synced ? thanks : `${thanks} ${t("plans.delay")}`);
   }
 
   async function subscribe(item: StorePlan) {
     setBusy(item.plan.id);
     setNote(null);
     const result = await buy(item.pkg);
-    if (result === "bought") await afterChange(`Thank you. Your ${item.plan.name} plan is on.`);
-    else if (result === "failed") setNote("The purchase didn't go through. If you were charged, your plan shows up shortly, or tap Restore purchases.");
+    if (result === "bought") await afterChange(t("plans.bought", { plan: item.plan.name }));
+    else if (result === "failed") setNote(t("plans.buyFailed"));
     setBusy(null);
   }
 
   async function restorePurchases() {
     setBusy("restore");
     setNote(null);
-    if (await restore()) await afterChange("Your purchases are restored.");
-    else setNote("We couldn't reach the App Store. Try again in a moment.");
+    if (await restore()) await afterChange(t("plans.restored"));
+    else setNote(t("plans.restoreFailed"));
     setBusy(null);
   }
 
@@ -95,31 +103,29 @@ export default function PlansScreen() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Your plan</Text>
+        <Text style={styles.title}>{t("plans.title")}</Text>
 
         {!userId ? (
           <>
-            <Text style={styles.subtitle}>Log in to see your plan or choose a bigger one.</Text>
-            <Button label="Log in" onPress={() => router.push("/auth/login")} />
+            <Text style={styles.subtitle}>{t("plans.loggedOut")}</Text>
+            <Button label={t("app.logIn")} onPress={() => router.push("/auth/login")} />
           </>
         ) : (
           <>
             <Card variant="elevated">
-              <Text style={styles.eyebrow}>Current plan</Text>
-              <Text style={styles.planName}>{loading ? "…" : current.name}</Text>
-              <Text style={styles.body}>
-                {current.listings > 1000 ? "As many live homes as you need" : homes(current.listings)}, up to {current.photos} photos on each.
-              </Text>
+              <Text style={styles.eyebrow}>{t("plans.current")}</Text>
+              <Text style={styles.planName}>{loading ? "…" : nameOf(current)}</Text>
+              <Text style={styles.body}>{allows(current)}</Text>
             </Card>
 
             {note ? <Text style={styles.note}>{note}</Text> : null}
 
             {!purchasesAvailable() ? (
-              <Text style={styles.body}>Plans can be changed in the iPhone app.</Text>
+              <Text style={styles.body}>{t("plans.iphoneOnly")}</Text>
             ) : storeProblem ? (
-              <Text style={styles.body}>The App Store isn&rsquo;t answering right now, so plans can&rsquo;t be shown. Please try again later.</Text>
+              <Text style={styles.body}>{t("plans.storeDown")}</Text>
             ) : plan !== "free" && offers.length === 0 ? (
-              <Text style={styles.body}>You already have a plan, so there is nothing to buy here.</Text>
+              <Text style={styles.body}>{t("plans.nothingToBuy")}</Text>
             ) : (
               <View style={styles.list}>
                 {offers.map(({ plan: p, action }) => {
@@ -127,13 +133,11 @@ export default function PlansScreen() {
                   return (
                     <Card key={p.id}>
                       <Text style={styles.planName}>{p.name}</Text>
-                      <Text style={styles.price}>{listed ? `${listed.price} / month` : "…"}</Text>
-                      <Text style={styles.body}>
-                        {homes(p.listings)}, up to {p.photos} photos on each.
-                      </Text>
+                      <Text style={styles.price}>{listed ? t("plans.perMonth", { price: listed.price }) : "…"}</Text>
+                      <Text style={styles.body}>{allows(p)}</Text>
                       <View style={{ marginTop: spacing.md }}>
                         <Button
-                          label={action === "current" ? "Your plan" : action === "switch" ? `Switch to ${p.name}` : `Subscribe to ${p.name}`}
+                          label={action === "current" ? t("plans.yours") : t(action === "switch" ? "plans.switch" : "plans.subscribe", { plan: p.name })}
                           variant={action === "current" ? "outline" : "primary"}
                           disabled={action === "current" || !listed || busy !== null}
                           loading={busy === p.id}
@@ -148,20 +152,20 @@ export default function PlansScreen() {
 
             {purchasesAvailable() ? (
               <View style={styles.links}>
-                <Button label="Restore purchases" variant="link" size="sm" disabled={busy !== null} onPress={() => void restorePurchases()} />
+                <Button label={t("plans.restore")} variant="link" size="sm" disabled={busy !== null} onPress={() => void restorePurchases()} />
                 {payingWithApple ? (
-                  <Button label="Manage or cancel subscription" variant="link" size="sm" onPress={() => void Linking.openURL(MANAGE_SUBSCRIPTIONS_URL)} />
+                  <Button label={t("plans.manage")} variant="link" size="sm" onPress={() => void Linking.openURL(MANAGE_SUBSCRIPTIONS_URL)} />
                 ) : null}
               </View>
             ) : null}
 
             <Divider />
             <Text style={styles.fine}>
-              Plans are monthly subscriptions. Payment is charged to your Apple Account when you confirm the purchase. A plan renews every month at the price shown unless you cancel at least 24 hours before the end of the current month. You can manage or cancel it any time in Settings › your name › Subscriptions on your iPhone. Free is free for as long as you like: one live home with up to 15 photos.
+              {t("plans.fine", { n: format.number(planInfo("free").photos) })}
             </Text>
             <View style={styles.links}>
-              <Button label="Terms of service" variant="link" size="sm" onPress={() => router.push("/legal/terms")} />
-              <Button label="Privacy policy" variant="link" size="sm" onPress={() => router.push("/legal/privacy")} />
+              <Button label={t("legal.terms")} variant="link" size="sm" onPress={() => router.push("/legal/terms")} />
+              <Button label={t("legal.privacy")} variant="link" size="sm" onPress={() => router.push("/legal/privacy")} />
             </View>
           </>
         )}

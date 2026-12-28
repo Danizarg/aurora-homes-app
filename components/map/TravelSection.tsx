@@ -4,7 +4,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, typography } from "../../constants/theme";
 import { Button } from "../ui/Button";
 import { useUserLocation } from "../../lib/location/useUserLocation";
-import { formatDistance, formatMinutes, type GeoPoint } from "../../lib/geo/distance";
+import type { GeoPoint } from "../../lib/geo/distance";
+import { formatDistance } from "../../lib/geo/nearby";
+import { useLocale, useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
+import { timeText } from "./placeText";
 import { directionsUrl, googleFlightsUrl, openUrl, planTravel, skyscannerUrl } from "../../lib/geo/travel";
 
 interface TravelSectionProps {
@@ -20,15 +24,20 @@ interface TravelSectionProps {
  * public transport. Location is only requested when the user taps the button.
  */
 export function TravelSection({ destination, destinationLabel, travelDate }: TravelSectionProps) {
+  const t = useT();
+  const format = useFormat();
+  const { locale } = useLocale();
+  const distance = (km: number) => formatDistance(km, locale);
+  const time = (minutes: number) => timeText(t, format, minutes);
   const location = useUserLocation();
   const plan = useMemo(() => (location.point ? planTravel(location.point, destination) : null), [location.point, destination]);
 
   if (!location.point) {
     return (
       <View>
-        <Text style={styles.body}>See flight options, driving time and directions from where you are now.</Text>
+        <Text style={styles.body}>{t("travel.intro")}</Text>
         <Button
-          label={location.status === "asking" ? "Finding you…" : "Use my location"}
+          label={t(location.status === "asking" ? "search.locating" : "travel.useLocation")}
           icon="locate-outline"
           variant="outline"
           onPress={location.request}
@@ -36,34 +45,34 @@ export function TravelSection({ destination, destinationLabel, travelDate }: Tra
           style={{ marginTop: spacing.md }}
         />
         {location.status === "denied" ? (
-          <Text style={styles.note}>Location access was declined. You can still get directions below.</Text>
+          <Text style={styles.note}>{t("travel.denied")}</Text>
         ) : null}
-        {location.status === "unavailable" ? <Text style={styles.note}>Location isn’t available on this device right now.</Text> : null}
+        {location.status === "unavailable" ? <Text style={styles.note}>{t("travel.unavailable")}</Text> : null}
         <Pressable onPress={() => openUrl(directionsUrl(null, destination, "driving"), `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`)} style={styles.link}>
           <Ionicons name="navigate-outline" size={16} color={colors.text} />
-          <Text style={styles.linkText}>Directions to {destinationLabel}</Text>
+          <Text style={styles.linkText}>{t("travel.directionsTo", { place: destinationLabel })}</Text>
         </Pressable>
       </View>
     );
   }
 
-  const from = location.label ?? "your location";
+  const from = location.label ?? t("travel.yourLocation");
   const { flight, drive, straightKm } = plan!;
 
   return (
     <View>
       <Text style={styles.body}>
-        From {from}: {formatDistance(straightKm)} as the crow flies.
+        {t("travel.from", { from, d: distance(straightKm) })}
       </Text>
 
       {flight.sensible ? (
         <Card
           icon="airplane-outline"
-          title={`Fly ${flight.from.airport.iata} → ${flight.to.airport.iata}`}
+          title={t("travel.fly", { from: flight.from.airport.iata, to: flight.to.airport.iata })}
           lines={[
-            `${flight.from.airport.name} is ${formatDistance(flight.from.km)} from you`,
-            `${flight.to.airport.name} is ${formatDistance(flight.to.km)} from the home`,
-            `About ${formatMinutes(flight.minutes)} in the air`,
+            t("travel.airportFromYou", { airport: flight.from.airport.name, d: distance(flight.from.km) }),
+            t("travel.airportFromHome", { airport: flight.to.airport.name, d: distance(flight.to.km) }),
+            t("travel.inAir", { time: time(flight.minutes) }),
           ]}
           actions={[
             { label: "Google Flights", onPress: () => openUrl(googleFlightsUrl(flight.from.airport.iata, flight.to.airport.iata, travelDate)) },
@@ -74,23 +83,23 @@ export function TravelSection({ destination, destinationLabel, travelDate }: Tra
 
       <Card
         icon="car-outline"
-        title={`Drive · about ${formatMinutes(drive.minutes)}`}
-        lines={[`Roughly ${formatDistance(straightKm * 1.25)} by road`]}
+        title={t("travel.drive", { time: time(drive.minutes) })}
+        lines={[t("travel.byRoad", { d: distance(straightKm * 1.25) })]}
         actions={[
-          { label: "Directions", onPress: () => openUrl(directionsUrl(location.point, destination, "driving"), `https://www.google.com/maps/dir/?api=1&origin=${location.point!.lat},${location.point!.lng}&destination=${destination.lat},${destination.lng}&travelmode=driving`) },
+          { label: t("travel.directions"), onPress: () => openUrl(directionsUrl(location.point, destination, "driving"), `https://www.google.com/maps/dir/?api=1&origin=${location.point!.lat},${location.point!.lng}&destination=${destination.lat},${destination.lng}&travelmode=driving`) },
         ]}
       />
 
       <Card
         icon="train-outline"
-        title="Public transport"
-        lines={[flight.sensible ? `From ${flight.to.airport.iata}: train, bus or taxi to ${destinationLabel}` : `Trains and buses to ${destinationLabel}`]}
+        title={t("travel.transit")}
+        lines={[flight.sensible ? t("travel.transitFrom", { airport: flight.to.airport.iata, place: destinationLabel }) : t("travel.transitTo", { place: destinationLabel })]}
         actions={[
-          { label: "Transit route", onPress: () => openUrl(directionsUrl(location.point, destination, "transit"), `https://www.google.com/maps/dir/?api=1&origin=${location.point!.lat},${location.point!.lng}&destination=${destination.lat},${destination.lng}&travelmode=transit`) },
+          { label: t("travel.transitRoute"), onPress: () => openUrl(directionsUrl(location.point, destination, "transit"), `https://www.google.com/maps/dir/?api=1&origin=${location.point!.lat},${location.point!.lng}&destination=${destination.lat},${destination.lng}&travelmode=transit`) },
         ]}
       />
 
-      <Text style={styles.note}>Times are estimates. Flight and ticket links open in your browser; Zouza doesn’t sell travel.</Text>
+      <Text style={styles.note}>{t("travel.note")}</Text>
     </View>
   );
 }

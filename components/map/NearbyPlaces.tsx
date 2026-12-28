@@ -2,17 +2,25 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, typography } from "../../constants/theme";
+import { Arrow } from "../ui/Arrow";
 import { Chip } from "../ui/Chip";
 import { SkeletonRow } from "../ui/Skeleton";
 import { placeIcon } from "./placeIcons";
 import { nearestAirport } from "../../lib/geo/airports";
-import { formatDistance, walkMinutes, driveMinutes, formatMinutes, type GeoPoint } from "../../lib/geo/distance";
-import { categoryLabel, fetchNearbyPlaces, type NearbyPlace, type PlaceCategory } from "../../lib/geo/places";
+import { driveMinutes, type GeoPoint } from "../../lib/geo/distance";
+import { formatDistance } from "../../lib/geo/nearby";
+import { nearby } from "../../lib/geo/around";
+import { fetchNearbyPlaces, PLACE_CATEGORIES, type NearbyPlace, type PlaceCategory } from "../../lib/geo/places";
+import { useLocale, useT } from "../../lib/i18n/native";
 import { openUrl, showOnMapUrl } from "../../lib/geo/travel";
+import { categoryName, distanceText, placeName, timeText } from "./placeText";
+import { useFormat } from "../../lib/i18n/useFormat";
 
 interface NearbyPlacesProps {
   center: GeoPoint;
   onPlaces?: (places: NearbyPlace[]) => void;
+  /** False only when `center` is the home's confirmed position. */
+  approximate?: boolean;
 }
 
 type Filter = PlaceCategory | "all";
@@ -20,23 +28,26 @@ type Filter = PlaceCategory | "all";
 /**
  * Airbnb's "Getting around" made concrete: supermarkets, shops, cafés,
  * pharmacies, transport, beaches and the nearest airport around the area,
- * with walking distances. Data from OpenStreetMap; the airport is computed.
+ * with straight-line distances. Data from OpenStreetMap; the airport is computed.
  */
-export function NearbyPlaces({ center, onPlaces }: NearbyPlacesProps) {
+export function NearbyPlaces({ center, onPlaces, approximate = true }: NearbyPlacesProps) {
+  const t = useT();
+  const { locale } = useLocale();
+  const format = useFormat();
   const [filter, setFilter] = useState<Filter>("all");
   const [attempt, setAttempt] = useState(0);
   const requestKey = `${center.lat},${center.lng},${attempt}`;
-  const [result, setResult] = useState<{ key: string; places: NearbyPlace[] | null; error: string | null }>({ key: "", places: null, error: null });
+  const [result, setResult] = useState<{ key: string; places: NearbyPlace[] | null; unchecked: PlaceCategory[]; failed: boolean }>({ key: "", places: null, unchecked: [], failed: false });
 
   useEffect(() => {
     let cancelled = false;
     fetchNearbyPlaces(center)
-      .then((places) => {
+      .then(({ places, unchecked }) => {
         if (cancelled) return;
-        setResult({ key: requestKey, places, error: null });
+        setResult({ key: requestKey, places, unchecked, failed: false });
         onPlaces?.(places);
       })
-      .catch((e: Error) => !cancelled && setResult({ key: requestKey, places: null, error: e.message }));
+      .catch(() => !cancelled && setResult({ key: requestKey, places: null, unchecked: [], failed: true }));
     return () => {
       cancelled = true;
     };
@@ -46,13 +57,18 @@ export function NearbyPlaces({ center, onPlaces }: NearbyPlacesProps) {
 
   const loaded = result.key === requestKey;
   const places = loaded ? result.places : null;
-  const error = loaded ? result.error : null;
+  const failed = loaded && result.failed;
+  const unchecked = loaded ? result.unchecked : [];
+  const retry = () => {
+    nearby.retry();
+    setAttempt((n) => n + 1);
+  };
 
   const airport = useMemo(() => nearestAirport(center), [center]);
   const categories = useMemo(() => {
     const present = new Set<PlaceCategory>();
     for (const p of places ?? []) present.add(p.category);
-    return (Object.keys(categoryLabel) as PlaceCategory[]).filter((c) => present.has(c));
+    return PLACE_CATEGORIES.filter((c) => present.has(c));
   }, [places]);
   const visible = (places ?? []).filter((p) => filter === "all" || p.category === filter).slice(0, filter === "all" ? 10 : 12);
 
@@ -61,11 +77,11 @@ export function NearbyPlaces({ center, onPlaces }: NearbyPlacesProps) {
       <Row
         icon="airplane-outline"
         title={`${airport.airport.name} (${airport.airport.iata})`}
-        body={`${formatDistance(airport.km)} · about ${formatMinutes(driveMinutes(airport.km))} by car`}
+        body={t("travel.airport", { d: formatDistance(airport.km, locale), time: timeText(t, format, driveMinutes(airport.km)) })}
         onPress={() => openUrl(showOnMapUrl(airport.airport, airport.airport.name))}
       />
 
-      {places === null && !error ? (
+      {places === null && !failed ? (
         <View>
           <SkeletonRow />
           <SkeletonRow />
@@ -73,37 +89,38 @@ export function NearbyPlaces({ center, onPlaces }: NearbyPlacesProps) {
         </View>
       ) : null}
 
-      {error ? (
-        <View style={styles.loading}>
-          <Text style={styles.loadingText}>{error}</Text>
-          <Pressable onPress={() => setAttempt((n) => n + 1)}>
-            <Text style={styles.retry}>Try again</Text>
+      {failed || unchecked.length > 0 ? (
+        <View style={styles.loading} accessibilityRole="alert">
+          <Ionicons name="cloud-offline-outline" size={18} color={colors.textSecondary} />
+          <Text style={styles.loadingText}>{failed ? t("nearby.failed") : t("nearby.unchecked", { what: unchecked.map((c) => categoryName(t, c)).join(", ") })}</Text>
+          <Pressable onPress={retry} accessibilityRole="button" hitSlop={10}>
+            <Text style={styles.retry}>{t("results.unchecked.retry")}</Text>
           </Pressable>
         </View>
       ) : null}
 
       {places && places.length > 0 ? (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips} contentContainerStyle={{ paddingRight: spacing.lg }}>
-            <Chip label="All" active={filter === "all"} onPress={() => setFilter("all")} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips} contentContainerStyle={{ paddingEnd: spacing.lg }}>
+            <Chip label={t("nearby.all")} active={filter === "all"} onPress={() => setFilter("all")} />
             {categories.map((c) => (
-              <Chip key={c} label={categoryLabel[c]} icon={placeIcon[c]} active={filter === c} onPress={() => setFilter(c)} />
+              <Chip key={c} label={categoryName(t, c)} icon={placeIcon[c]} active={filter === c} onPress={() => setFilter(c)} />
             ))}
           </ScrollView>
           {visible.map((p) => (
             <Row
               key={p.id}
               icon={placeIcon[p.category]}
-              title={p.name}
-              body={`${formatDistance(p.km)} · ${walkMinutes(p.km)} min walk`}
-              onPress={() => openUrl(showOnMapUrl(p.point, p.name))}
+              title={placeName(t, p)}
+              body={distanceText(t, locale, p, approximate)}
+              onPress={() => openUrl(showOnMapUrl(p.point, placeName(t, p)))}
             />
           ))}
         </>
       ) : null}
 
-      {places && places.length === 0 ? (
-        <Text style={styles.loadingText}>No mapped places within walking distance — the area is quiet and residential.</Text>
+      {places && places.length === 0 && unchecked.length === 0 ? (
+        <Text style={styles.loadingText}>{t("place.none")}</Text>
       ) : null}
     </View>
   );
@@ -111,7 +128,7 @@ export function NearbyPlaces({ center, onPlaces }: NearbyPlacesProps) {
 
 function Row({ icon, title, body, onPress }: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string; onPress?: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
       <View style={styles.iconWrap}>
         <Ionicons name={icon} size={20} color={colors.text} />
       </View>
@@ -119,7 +136,7 @@ function Row({ icon, title, body, onPress }: { icon: keyof typeof Ionicons.glyph
         <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
         <Text style={styles.rowBody}>{body}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+      <Arrow size={16} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -129,8 +146,8 @@ const styles = StyleSheet.create({
   iconWrap: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.bgSecondary, alignItems: "center", justifyContent: "center" },
   rowTitle: { ...typography.bodyMedium, color: colors.text },
   rowBody: { ...typography.small, color: colors.textSecondary, marginTop: 1 },
-  chips: { marginTop: spacing.sm, marginBottom: spacing.xs, marginHorizontal: -spacing.lg, paddingLeft: spacing.lg },
+  chips: { marginTop: spacing.sm, marginBottom: spacing.xs, marginHorizontal: -spacing.lg, paddingStart: spacing.lg },
   loading: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.md },
   loadingText: { ...typography.small, color: colors.textSecondary, flex: 1 },
-  retry: { ...typography.smallBold, color: colors.text, textDecorationLine: "underline" },
+  retry: { ...typography.smallBold, color: colors.primaryDark, textDecorationLine: "underline" },
 });

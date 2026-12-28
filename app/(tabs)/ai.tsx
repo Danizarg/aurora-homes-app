@@ -6,40 +6,39 @@ import { colors, layout, radius, shadow, spacing, typography } from "../../const
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Divider } from "../../components/ui/Divider";
+import { useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
 
-const steps = [
-  { title: "Add photos", body: "Upload a handful of photos — interior, exterior, key rooms." },
-  { title: "Add the address", body: "Just the city or area. That's it." },
-  { title: "Add your price", body: "The rent or asking price, plus deposit and utilities if you know them." },
-  { title: "Answer Suzi’s questions", body: "Rooms, size and what the home has. She only writes what you tell her." },
-];
+const steps = ["assistant.step1", "assistant.step2", "assistant.step3", "assistant.step4"];
 
 /** Center tab, Airbnb "Trips"-style page: large title, hero card and numbered steps. */
 export default function AiHubScreen() {
+  const t = useT();
+  const format = useFormat();
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Suzi</Text>
+        <Text style={styles.title}>{t("assistant.title")}</Text>
 
         <View style={styles.hero}>
           <View style={styles.heroBody}>
-            <Text style={styles.heroTitle}>Upload photos. Suzi writes the listing.</Text>
+            <Text style={styles.heroTitle}>{t("assistant.hero")}</Text>
             <Text style={styles.heroText}>
-              Answer a few questions and Suzi writes the description and FAQ. Then she answers buyers’ and tenants’ questions from what you told her.
+              {t("assistant.hero.body")}
             </Text>
-            <Button label="Upload photos" icon="camera-outline" style={{ marginTop: spacing.lg }} onPress={() => router.push("/create-listing")} />
+            <Button label={t("assistant.upload")} icon="camera-outline" style={{ marginTop: spacing.lg }} onPress={() => router.push("/create-listing")} />
           </View>
         </View>
 
         <Divider />
 
-        <Text style={styles.sectionTitle}>It’s easy to get started</Text>
+        <Text style={styles.sectionTitle}>{t("assistant.steps")}</Text>
         {steps.map((s, i) => (
-          <View key={s.title} style={[styles.step, i === steps.length - 1 && { borderBottomWidth: 0 }]}>
-            <Text style={styles.stepNumber}>{i + 1}</Text>
+          <View key={s} style={[styles.step, i === steps.length - 1 && { borderBottomWidth: 0 }]}>
+            <Text style={styles.stepNumber}>{format.number(i + 1)}</Text>
             <View style={{ flex: 1 }}>
-              <Text style={styles.stepTitle}>{s.title}</Text>
-              <Text style={styles.stepBody}>{s.body}</Text>
+              <Text style={styles.stepTitle}>{t(s)}</Text>
+              <Text style={styles.stepBody}>{t(`${s}.body`)}</Text>
             </View>
           </View>
         ))}
@@ -49,11 +48,10 @@ export default function AiHubScreen() {
         <Card variant="flat" style={{ marginTop: spacing.xl }}>
           <View style={styles.noteRow}>
             <Ionicons name="information-circle-outline" size={22} color={colors.text} />
-            <Text style={styles.noteTitle}>What Suzi does not do</Text>
+            <Text style={styles.noteTitle}>{t("assistant.limits")}</Text>
           </View>
           <Text style={styles.noteBody}>
-            Zouza does not process payments, hold deposits, collect rent, or provide legal, tax or financial advice. Suzi handles
-            marketing and communication — the agreement is always direct between owner and tenant or buyer.
+            {t("assistant.limits.body")}
           </Text>
         </Card>
       </ScrollView>

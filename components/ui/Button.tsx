@@ -48,7 +48,7 @@ export function Button({
     <ActivityIndicator color={textColor} />
   ) : (
     <View style={styles.inner}>
-      {icon ? <Ionicons name={icon} size={18} color={textColor} style={{ marginRight: spacing.sm }} /> : null}
+      {icon ? <Ionicons name={icon} size={18} color={textColor} style={{ marginEnd: spacing.sm }} /> : null}
       <Text numberOfLines={1} style={[styles.label, sizeText[size], { color: textColor }, variant === "link" && styles.linkLabel]}>
         {label}
       </Text>
@@ -57,7 +57,7 @@ export function Button({
 
   if (variant === "link") {
     return (
-      <Pressable onPress={onPress} disabled={isDisabled} hitSlop={6} {...a11y} style={({ pressed }) => [pressed && styles.pressed, style]}>
+      <Pressable onPress={onPress} disabled={isDisabled} hitSlop={6} {...a11y} style={({ pressed }) => [pressed && styles.pressed, isDisabled && styles.disabled, style]}>
         {content}
       </Pressable>
     );
@@ -71,9 +71,9 @@ export function Button({
       pressedScale={0.96}
       haptics
       {...a11y}
-      style={[styles.base, sizeStyles[size], variantStyles[variant], isDisabled && styles.disabled, style]}
+      style={[styles.base, sizeStyles[size], variantStyles[variant], isDisabled && (variant === "primary" || variant === "dark" ? styles.disabledSolid : styles.disabled), style]}
     >
-      {variant === "primary" ? (
+      {variant === "primary" && !isDisabled ? (
         <LinearGradient
           colors={[...brand.gradient]}
           start={{ x: 0, y: 0 }}
@@ -98,6 +98,8 @@ const styles = StyleSheet.create({
   inner: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.4 },
+  // Grey rather than a pale coral, which would still look like something to tap.
+  disabledSolid: { backgroundColor: colors.disabled },
   label: { ...typography.bodyBold },
   linkLabel: { textDecorationLine: "underline" },
 });
@@ -134,5 +136,5 @@ const textColors: Record<Variant, string> = {
   dark: colors.white,
   outline: colors.text,
   ghost: colors.text,
-  link: colors.text,
+  link: colors.primaryDark,
 };

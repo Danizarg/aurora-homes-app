@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, spacing, typography } from "../../constants/theme";
+import { useT } from "../../lib/i18n/native";
 import { Button } from "./Button";
 
 interface ErrorStateProps {
@@ -17,18 +18,19 @@ interface ErrorStateProps {
  * Use it wherever a load can fail, instead of leaving the screen blank.
  */
 export function ErrorState({
-  title = "Something went wrong",
-  subtitle = "Check your connection and try again.",
+  title,
+  subtitle,
   onRetry,
-  retryLabel = "Try again",
+  retryLabel,
 }: ErrorStateProps) {
+  const t = useT();
   return (
     <View style={styles.wrap} accessibilityRole="alert">
       <Ionicons name="cloud-offline-outline" size={32} color={colors.text} style={{ marginBottom: spacing.md }} />
-      <Text style={styles.title}>{title}</Text>
-      <Text style={styles.subtitle}>{subtitle}</Text>
+      <Text style={styles.title}>{title ?? t("app.somethingWrong")}</Text>
+      <Text style={styles.subtitle}>{subtitle ?? t("app.checkConnection")}</Text>
       {onRetry ? (
-        <Button label={retryLabel} variant="dark" onPress={onRetry} style={{ alignSelf: "flex-start", marginTop: spacing.lg }} />
+        <Button label={retryLabel ?? t("common.retry")} variant="dark" onPress={onRetry} style={{ alignSelf: "flex-start", marginTop: spacing.lg }} />
       ) : null}
     </View>
   );

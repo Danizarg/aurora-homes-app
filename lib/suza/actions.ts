@@ -2,7 +2,7 @@ import type { GeoBounds, GeoPoint, Intent, SearchCriteria, SearchTarget } from "
 import type { ViewMode } from "../store/discovery";
 
 /**
- * Everything Suza is allowed to do to the app, as data. The planner (local
+ * Everything Zouza is allowed to do to the app, as data. The planner (local
  * or remote) returns a list of these; `validateActions` drops anything
  * malformed before the executor touches the store, the map or navigation.
  */
@@ -23,7 +23,7 @@ export type SuzaAction =
   | { type: "showAll" };
 
 export interface SuzaPlan {
-  /** What Suza says (and speaks). */
+  /** What Zouza says (and speaks). */
   reply: string;
   actions: SuzaAction[];
   /** A single follow-up question, with optional tap-to-answer options. */

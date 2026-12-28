@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MOST_PHOTOS, PLANS, offersFor, photoLimitFor, planForProduct, planIdFrom } from "./plans.ts";
+import { MOST_PHOTOS, PLANS, canStage, offersFor, photoLimitFor, planForProduct, planIdFrom } from "./plans.ts";
 
 test("photo_limits_follow_the_plan", () => {
-  assert.equal(photoLimitFor("free"), 15);
+  assert.equal(photoLimitFor("free"), 20);
   assert.equal(photoLimitFor("plus"), 20);
   assert.equal(photoLimitFor("pro"), 20);
   assert.equal(photoLimitFor("agency"), 40);
@@ -40,4 +40,8 @@ test("paying_through_apple_can_switch_and_sees_the_current_plan", () => {
 test("paying_another_way_is_offered_nothing_so_nobody_pays_twice", () => {
   assert.deepEqual(offersFor("plus", []), []);
   assert.deepEqual(offersFor("agency", ["not.ours"]), []);
+});
+
+test("ai_staging_starts_at_pro", () => {
+  assert.deepEqual((["free", "plus", "pro", "agency", "enterprise"] as const).map(canStage), [false, false, true, true, true]);
 });

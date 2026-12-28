@@ -2,6 +2,8 @@ import { StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { colors, spacing, typography } from "../../constants/theme";
+import { useT } from "../../lib/i18n/native";
+import { arrowIcon } from "./Arrow";
 import { PressableScale } from "./PressableScale";
 
 interface ScreenHeaderProps {
@@ -16,7 +18,8 @@ interface ScreenHeaderProps {
 }
 
 export function ScreenHeader({ title, leading = "back", onLeading, right, border = !!title }: ScreenHeaderProps) {
-  const icon = leading === "close" ? "close" : "chevron-back";
+  const t = useT();
+  const icon = leading === "close" ? "close" : arrowIcon("back");
   return (
     <View style={[styles.row, border && styles.border]}>
       <View style={[styles.side, styles.start]}>
@@ -27,7 +30,7 @@ export function ScreenHeader({ title, leading = "back", onLeading, right, border
             hitSlop={10}
             pressedScale={0.88}
             accessibilityRole="button"
-            accessibilityLabel={leading === "close" ? "Close" : "Back"}
+            accessibilityLabel={t(leading === "close" ? "common.close" : "common.back")}
             style={styles.iconButton}
           >
             <Ionicons name={icon} size={leading === "close" ? 22 : 24} color={colors.text} />

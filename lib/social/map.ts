@@ -8,6 +8,11 @@ export type ConversationRow = Tables["conversations"]["Row"];
 export type MessageRow = Tables["messages"]["Row"];
 export type RequestRow = Tables["viewing_requests"]["Row"];
 
+/** Stand-ins for what the database doesn't say. Screens show them through names.ts, in the chosen language. */
+export const GONE = "Home no longer listed";
+export const OWNER = "Owner";
+export const GUEST = "Guest";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (id: string) => UUID.test(id);
 
@@ -38,8 +43,8 @@ export function toConversation(
   return {
     id: row.id,
     listing_id: row.listing_id,
-    listing_title: extra.listingTitle ?? "Home no longer listed",
-    participant_name: extra.otherName?.trim() || (row.seeker_id === me ? "Owner" : "Guest"),
+    listing_title: extra.listingTitle ?? GONE,
+    participant_name: extra.otherName?.trim() || (row.seeker_id === me ? OWNER : GUEST),
     last_message: extra.last?.body ?? "",
     last_message_at: extra.last?.created_at ?? row.last_message_at,
     unread: isUnread(row, me, extra.last),
@@ -53,7 +58,7 @@ export function toBooking(row: RequestRow, listingTitle?: string): BookingReques
   return {
     id: row.id,
     listing_id: row.listing_id,
-    listing_title: listingTitle ?? "Home no longer listed",
+    listing_title: listingTitle ?? GONE,
     kind: row.kind as BookingKind,
     start_date: row.preferred_date,
     end_date: row.end_date ?? undefined,

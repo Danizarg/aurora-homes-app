@@ -4,41 +4,42 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, spacing, typography } from "../constants/theme";
 import { Card } from "../components/ui/Card";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
+import { useT } from "../lib/i18n/native";
 
 // Only what is true today. Zouza has no ownership checks yet, so this page
 // describes how Zouza works and what to check yourself, not a verification
 // process. When verification exists, it can come back here.
-const sections: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: "people-outline", title: "Zouza is a go-between", body: "Agreements, rent, deposits and purchase payments are made directly between you and the owner, outside Zouza. Zouza isn't a party to them and never holds your money." },
-  { icon: "home-outline", title: "Listings come from owners", body: "Owners provide the facts and photos, and Zouza helps write the listing from them. Check the details that matter to you, and ask the owner about anything that's missing." },
-  { icon: "chatbubble-ellipses-outline", title: "Answers can be wrong", body: "Zouza's answers about a home come from what the owner provided. They can be incomplete or, occasionally, incorrect, so confirm anything important with the owner." },
-  { icon: "key-outline", title: "Before you pay anything", body: "See the home in person or on a live video call, ask for proof that the owner can rent or sell it, and never send a deposit to someone you haven't checked." },
-  { icon: "flag-outline", title: "Something looks wrong?", body: "If a listing seems fake or misleading, tell us through Contact Zouza in your profile." },
+const sections: { icon: keyof typeof Ionicons.glyphMap; key: string }[] = [
+  { icon: "people-outline", key: "trust.between" },
+  { icon: "home-outline", key: "trust.owners" },
+  { icon: "chatbubble-ellipses-outline", key: "trust.answers" },
+  { icon: "key-outline", key: "trust.paying" },
+  { icon: "flag-outline", key: "trust.wrong" },
 ];
 
 export default function TrustScreen() {
+  const t = useT();
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Staying safe on Zouza</Text>
-        <Text style={styles.subtitle}>How Zouza works, and what to check before you commit to a home.</Text>
+        <Text style={styles.title}>{t("trust.title")}</Text>
+        <Text style={styles.subtitle}>{t("trust.subtitle")}</Text>
 
         {sections.map((s, i) => (
-          <View key={s.title} style={[styles.row, i === sections.length - 1 && { borderBottomWidth: 0 }]}>
+          <View key={s.key} style={[styles.row, i === sections.length - 1 && { borderBottomWidth: 0 }]}>
             <Ionicons name={s.icon} size={26} color={colors.text} style={{ marginTop: 2 }} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.rowTitle}>{s.title}</Text>
-              <Text style={styles.rowBody}>{s.body}</Text>
+              <Text style={styles.rowTitle}>{t(s.key)}</Text>
+              <Text style={styles.rowBody}>{t(`${s.key}.body`)}</Text>
             </View>
           </View>
         ))}
 
         <Card variant="flat" style={{ marginTop: spacing.lg }}>
-          <Text style={styles.rowTitle}>No guarantees</Text>
+          <Text style={styles.rowTitle}>{t("trust.none")}</Text>
           <Text style={styles.rowBody}>
-            Zouza doesn’t guarantee tenants, buyers, contracts, rent payments or legal outcomes. Always do your own
-            checks before you commit.
+            {t("trust.none.body")}
           </Text>
         </Card>
       </ScrollView>

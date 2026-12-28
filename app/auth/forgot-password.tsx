@@ -7,10 +7,12 @@ import { Button } from "../../components/ui/Button";
 import { TextField } from "../../components/ui/TextField";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { sendPasswordReset } from "../../lib/auth/service";
-import { authErrorMessage } from "../../lib/auth/errors";
+import { authErrorKey } from "../../lib/auth/errors";
+import { useT } from "../../lib/i18n/native";
 import { normalizeEmail } from "../../lib/auth/validate";
 
 export default function ForgotPasswordScreen() {
+  const t = useT();
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -18,13 +20,13 @@ export default function ForgotPasswordScreen() {
 
   async function handleSend() {
     const address = normalizeEmail(email);
-    if (!address) return setError("Enter your email.");
+    if (!address) return setError("account.need.email");
     setLoading(true);
     setError(null);
     try {
       const r = await sendPasswordReset(address);
       if (r.ok) setSentTo(address);
-      else setError(authErrorMessage(r.code));
+      else setError(authErrorKey(r.code));
     } finally {
       setLoading(false);
     }
@@ -32,22 +34,22 @@ export default function ForgotPasswordScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Forgot password?" leading="back" />
+      <ScreenHeader title={t("account.forgot")} leading="back" />
       <View style={styles.content}>
-        <Text style={styles.subtitle}>Enter the email address associated with your account and we’ll send you a link to reset your password.</Text>
+        <Text style={styles.subtitle}>{t("account.forgot.body")}</Text>
 
         {sentTo ? (
-          <Text style={styles.success}>If an account exists for {sentTo}, a reset link has been sent. Open the link on this iPhone.</Text>
+          <Text style={styles.success}>{t("account.forgot.sent", { email: sentTo })}</Text>
         ) : (
           <>
-            <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder="you@example.com" />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Button label="Send reset link" loading={loading} onPress={handleSend} />
+            <TextField label={t("account.email")} value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder={t("account.email.placeholder")} />
+            {error ? <Text style={styles.error}>{t(error)}</Text> : null}
+            <Button label={t("account.forgot.send")} loading={loading} onPress={handleSend} />
           </>
         )}
 
         <Pressable onPress={() => router.replace("/auth/login")} style={{ marginTop: spacing.xl, alignSelf: "center" }}>
-          <Text style={styles.link}>Back to login</Text>
+          <Text style={styles.link}>{t("account.backToLogin")}</Text>
         </Pressable>
       </View>
     </SafeAreaView>

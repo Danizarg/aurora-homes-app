@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import { Asset } from "expo-asset";
+import { brand } from "../../constants/theme";
 import { buildSphere, buildStars, rotationFor } from "../../lib/globe/geometry";
 import { angleDelta, easeInOutCubic, easeOutCubic, lookAt, multiply, perspective, rotationX, rotationY, scale } from "../../lib/globe/math";
 import { globeFragment, globeVertex, haloFragment, haloVertex, starsFragment, starsVertex } from "../../lib/globe/shaders";
@@ -35,14 +36,14 @@ const RAISE = 0.34;
 const NEAR_DISTANCE = 2.6;
 /** Where the light comes from: up and to the left of the viewer, the same from every side of the planet. */
 const LIGHT_DIR = [-0.45, 0.5, 0.75];
-/** Space: the brand violet, deep. */
-const SPACE = [0.09, 0.063, 0.29] as const;
+/** Space: brand.space, as GL wants it. */
+const SPACE = [1, 3, 5].map((i) => parseInt(brand.space.slice(i, i + 2), 16) / 255) as [number, number, number];
 
 /**
  * A bright daytime Earth rendered with raw WebGL through expo-gl (runs in Expo Go,
  * iOS, Android and the web): NASA's Blue Marble with a friendlier colour grade, soft
  * light from one side, NASA's cloud map drifting over it, a blue haze at the edge and
- * a glow of sky in brand violet space. The globe spins slowly, then
+ * a glow of sky in near-black space. The globe spins slowly, then
  * yaws/pitches so the target faces the camera, then the camera dollies in until
  * the city fills the view — one continuous shot.
  */
@@ -287,5 +288,5 @@ function loadWebImage(uri: string): Promise<HTMLImageElement> {
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: "#17104A" },
+  wrap: { flex: 1, backgroundColor: brand.space },
 });

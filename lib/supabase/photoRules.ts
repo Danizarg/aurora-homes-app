@@ -15,3 +15,12 @@ export const isZouzaPhoto = (url: string) => /^https?:\/\/[^/]+\/photos\//.test(
 
 /** The stored addresses among `urls` that our server can delete. */
 export const zouzaPhotoUrls = (urls: string[]) => urls.filter(isZouzaPhoto);
+
+/** Small enough to send 40 at once, large enough to recognise a room. */
+export const thumbnailSize = { width: 320 };
+/** The longest data: URL /api/photos/classify takes. */
+export const MAX_THUMBNAIL_CHARS = 400_000;
+
+/** Stored photos the classifier will fetch by address (the hosts it allows); anything else is sent as a thumbnail. */
+export const classifiableUrl = (url: string) =>
+  /^https:\/\/(www\.)?zouza\.ai\/photos\//.test(url) || /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\//.test(url);
