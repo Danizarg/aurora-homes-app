@@ -5,13 +5,14 @@ import { colors, radius, shadow, spacing, typography } from "../../constants/the
 import { PressableScale } from "../ui/PressableScale";
 import { useDiscovery } from "../../lib/store/discovery";
 import { haptic } from "../../lib/ui/haptics";
+import { useT } from "../../lib/i18n/native";
 import type { Intent } from "../../types/search";
 
-const choices: { intent: Intent; title: string; body: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { intent: "buy", title: "Buy a property", body: "Homes for sale, direct from owners", icon: "key-outline" },
-  { intent: "rent", title: "Rent a property", body: "Long-term and seasonal rentals", icon: "home-outline" },
-  { intent: "stay", title: "Find a short stay", body: "Weeks or months, furnished", icon: "bed-outline" },
-  { intent: "list", title: "Sell or rent out mine", body: "Suza writes the listing from your photos", icon: "camera-outline" },
+const choices: { intent: Intent; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { intent: "buy", icon: "key-outline" },
+  { intent: "rent", icon: "home-outline" },
+  { intent: "stay", icon: "bed-outline" },
+  { intent: "list", icon: "camera-outline" },
 ];
 
 interface IntentSheetProps {
@@ -21,6 +22,7 @@ interface IntentSheetProps {
 
 /** The compact intent selector behind the chip in the search bar (the full version lives in onboarding). */
 export function IntentSheet({ visible, onClose }: IntentSheetProps) {
+  const t = useT();
   const intent = useDiscovery((s) => s.intent);
   const setIntent = useDiscovery((s) => s.setIntent);
   const setCriteria = useDiscovery((s) => s.setCriteria);
@@ -42,13 +44,13 @@ export function IntentSheet({ visible, onClose }: IntentSheetProps) {
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={() => {}}>
-          <Text style={styles.title}>What are you here to do?</Text>
+          <Text style={styles.title}>{t("intent.title")}</Text>
           {choices.map((c) => (
-            <PressableScale key={c.intent} pressedScale={0.98} onPress={() => choose(c.intent)} style={[styles.row, intent === c.intent && styles.rowActive]}>
+            <PressableScale key={c.intent} pressedScale={0.98} onPress={() => choose(c.intent)} accessibilityRole="button" accessibilityState={{ selected: intent === c.intent }} style={[styles.row, intent === c.intent && styles.rowActive]}>
               <View style={styles.iconWrap}><Ionicons name={c.icon} size={22} color={colors.text} /></View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle}>{c.title}</Text>
-                <Text style={styles.rowBody}>{c.body}</Text>
+                <Text style={styles.rowTitle}>{t(`intent.${c.intent}`)}</Text>
+                <Text style={styles.rowBody}>{t(`intent.${c.intent}.body`)}</Text>
               </View>
               {intent === c.intent ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : null}
             </PressableScale>
@@ -64,7 +66,7 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: colors.white, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.lg, paddingBottom: spacing.xl, ...shadow.card },
   title: { ...typography.h2, color: colors.text, marginBottom: spacing.md },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md, borderRadius: radius.md, paddingHorizontal: spacing.sm },
-  rowActive: { backgroundColor: colors.bgSecondary },
+  rowActive: { backgroundColor: colors.primaryTint },
   iconWrap: { width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.bgSecondary, alignItems: "center", justifyContent: "center" },
   rowTitle: { ...typography.bodyBold, color: colors.text },
   rowBody: { ...typography.small, color: colors.textSecondary, marginTop: 2 },

@@ -9,10 +9,13 @@ import { PressableScale } from "../../components/ui/PressableScale";
 import { Reveal } from "../../components/ui/Reveal";
 import { getSavedListingIds } from "../../lib/storage/saved";
 import { findListings } from "../../lib/listings/lookup";
+import { useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
 import type { Listing } from "../../types";
 
 /** Airbnb Wishlists tab: large title, a grid of collage tiles, or the "Create your first wishlist" empty state. */
 export default function WishlistsScreen() {
+  const t = useT();
   const [saved, setSaved] = useState<Listing[]>([]);
   // Nothing is drawn under the title until the first read is back. Otherwise
   // "Create your first wishlist" flashes up before the saved homes replace it.
@@ -35,20 +38,20 @@ export default function WishlistsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Wishlists</Text>
+        <Text style={styles.title}>{t("tab.saved")}</Text>
 
         {!loaded ? null : (
           <Reveal variant="fade">
             {empty ? (
               <EmptyState
-                title="Create your first wishlist"
-                subtitle="As you search, tap the heart icon to save your favourite homes to a wishlist."
-                actionLabel="Start exploring"
+                title={t("saved.first")}
+                subtitle={t("saved.first.body")}
+                actionLabel={t("app.exploring")}
                 onAction={() => router.push("/(tabs)")}
               />
             ) : (
               <View style={styles.grid}>
-                <WishlistTile title="Saved homes" count={saved.length} images={saved.map((l) => l.images[0]?.uri)} onPress={() => router.push("/wishlists/saved")} />
+                <WishlistTile title={t("saved.title")} count={saved.length} images={saved.map((l) => l.images[0]?.uri)} onPress={() => router.push("/wishlists/saved")} />
               </View>
             )}
           </Reveal>
@@ -59,6 +62,7 @@ export default function WishlistsScreen() {
 }
 
 function WishlistTile({ title, count, images, onPress }: { title: string; count: number; images: (string | undefined)[]; onPress: () => void }) {
+  const format = useFormat();
   const tiles = [0, 1, 2, 3].map((i) => images[i]);
   return (
     <PressableScale pressedScale={0.97} accessibilityRole="button" onPress={onPress} style={styles.tile}>
@@ -70,7 +74,7 @@ function WishlistTile({ title, count, images, onPress }: { title: string; count:
         ))}
       </View>
       <Text style={styles.tileTitle}>{title}</Text>
-      <Text style={styles.tileMeta}>{count} saved</Text>
+      <Text style={styles.tileMeta}>{format.count("count.saved", count)}</Text>
     </PressableScale>
   );
 }

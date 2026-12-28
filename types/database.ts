@@ -201,24 +201,42 @@ export type Database = {
       }
       listing_images: {
         Row: {
+          category: string | null
+          category_source: string | null
           created_at: string
+          edit_prompt: string | null
           id: string
+          is_cover: boolean
+          kind: string
           listing_id: string
           sort_order: number
+          source_image_id: string | null
           url: string
         }
         Insert: {
+          category?: string | null
+          category_source?: string | null
           created_at?: string
+          edit_prompt?: string | null
           id?: string
+          is_cover?: boolean
+          kind?: string
           listing_id: string
           sort_order?: number
+          source_image_id?: string | null
           url: string
         }
         Update: {
+          category?: string | null
+          category_source?: string | null
           created_at?: string
+          edit_prompt?: string | null
           id?: string
+          is_cover?: boolean
+          kind?: string
           listing_id?: string
           sort_order?: number
+          source_image_id?: string | null
           url?: string
         }
         Relationships: [
@@ -234,29 +252,40 @@ export type Database = {
       listings: {
         Row: {
           address_area: string
+          advance_includes_first_month: boolean
+          advance_rent_months: number | null
+          amenities: Json
           available_from: string | null
           bathrooms: number
           bedrooms: number
           city: string
+          confirmations: Json
           country: string
           created_at: string
+          currency: string
           deposit: number | null
           description: string
           direct_owner: boolean
           faq: Json
           floor: number | null
+          floor_plan_model: Json | null
+          floor_plan_model_status: string
+          floor_plan_url: string | null
           furnished: boolean
           garage: boolean
           id: string
           intent: string
           last_verified_at: string | null
           latitude: number | null
+          lister_type: string
           location_approximate: boolean
           longitude: number | null
+          max_occupants: number | null
           maximum_stay: string | null
           minimum_stay: string | null
           mode: string
           new_build: boolean
+          other_details: string | null
           owner_id: string
           owner_name: string
           owner_rules: string | null
@@ -266,45 +295,62 @@ export type Database = {
           price_sale: number | null
           property_type: string
           rating: number | null
+          rent_to_own: Json | null
+          rental_conditions: string | null
+          rental_conditions_declared: boolean
           review_count: number
           sea_view: boolean
           size_m2: number
           slug: string | null
+          source_language: string | null
           status: string
           summary: string
           term: string | null
           title: string
           total_move_in_cost: number | null
           updated_at: string
+          upfront_charges: Json
           utilities_monthly: number | null
+          verified_authorization: boolean
           verified_owner: boolean
           verified_property: boolean
         }
         Insert: {
           address_area?: string
+          advance_includes_first_month?: boolean
+          advance_rent_months?: number | null
+          amenities?: Json
           available_from?: string | null
           bathrooms?: number
           bedrooms?: number
           city: string
+          confirmations?: Json
           country?: string
           created_at?: string
+          currency?: string
           deposit?: number | null
           description?: string
           direct_owner?: boolean
           faq?: Json
           floor?: number | null
+          floor_plan_model?: Json | null
+          floor_plan_model_status?: string
+          floor_plan_url?: string | null
           furnished?: boolean
           garage?: boolean
           id?: string
           intent: string
           last_verified_at?: string | null
           latitude?: number | null
+          lister_type?: string
           location_approximate?: boolean
           longitude?: number | null
+          max_occupants?: number | null
           maximum_stay?: string | null
           minimum_stay?: string | null
           mode: string
           new_build?: boolean
+          other_details?: string | null
           owner_id: string
           owner_name?: string
           owner_rules?: string | null
@@ -314,45 +360,62 @@ export type Database = {
           price_sale?: number | null
           property_type: string
           rating?: number | null
+          rent_to_own?: Json | null
+          rental_conditions?: string | null
+          rental_conditions_declared?: boolean
           review_count?: number
           sea_view?: boolean
           size_m2?: number
           slug?: string | null
+          source_language?: string | null
           status?: string
           summary?: string
           term?: string | null
           title: string
           total_move_in_cost?: number | null
           updated_at?: string
+          upfront_charges?: Json
           utilities_monthly?: number | null
+          verified_authorization?: boolean
           verified_owner?: boolean
           verified_property?: boolean
         }
         Update: {
           address_area?: string
+          advance_includes_first_month?: boolean
+          advance_rent_months?: number | null
+          amenities?: Json
           available_from?: string | null
           bathrooms?: number
           bedrooms?: number
           city?: string
+          confirmations?: Json
           country?: string
           created_at?: string
+          currency?: string
           deposit?: number | null
           description?: string
           direct_owner?: boolean
           faq?: Json
           floor?: number | null
+          floor_plan_model?: Json | null
+          floor_plan_model_status?: string
+          floor_plan_url?: string | null
           furnished?: boolean
           garage?: boolean
           id?: string
           intent?: string
           last_verified_at?: string | null
           latitude?: number | null
+          lister_type?: string
           location_approximate?: boolean
           longitude?: number | null
+          max_occupants?: number | null
           maximum_stay?: string | null
           minimum_stay?: string | null
           mode?: string
           new_build?: boolean
+          other_details?: string | null
           owner_id?: string
           owner_name?: string
           owner_rules?: string | null
@@ -362,17 +425,23 @@ export type Database = {
           price_sale?: number | null
           property_type?: string
           rating?: number | null
+          rent_to_own?: Json | null
+          rental_conditions?: string | null
+          rental_conditions_declared?: boolean
           review_count?: number
           sea_view?: boolean
           size_m2?: number
           slug?: string | null
+          source_language?: string | null
           status?: string
           summary?: string
           term?: string | null
           title?: string
           total_move_in_cost?: number | null
           updated_at?: string
+          upfront_charges?: Json
           utilities_monthly?: number | null
+          verified_authorization?: boolean
           verified_owner?: boolean
           verified_property?: boolean
         }

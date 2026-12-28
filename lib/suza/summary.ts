@@ -1,40 +1,31 @@
-import type { Listing } from "../../types";
 import type { SearchResult } from "../../types/search";
-
-function spokenPrice(l: Listing): string | null {
-  if (l.mode === "buy" && l.price_sale) return `€${l.price_sale.toLocaleString("en-GB")}`;
-  if (l.price_monthly) return `€${l.price_monthly.toLocaleString("en-GB")} a month`;
-  return null;
-}
+import type { Translate } from "../i18n/core";
+import type { Format } from "../i18n/useFormat";
 
 /**
- * What Suza says when a guided search is finished: how many homes, where,
- * the nearest one, and any caveat the list itself shows (widened area,
- * Plain sentences, because it is spoken aloud.
+ * What Zouza says when a guided search is finished: how many homes, where,
+ * the nearest one, and any caveat the list itself shows (widened area, homes
+ * that couldn't be checked). Plain sentences, because it is spoken aloud.
  */
-export function describeResults(result: SearchResult | null, placeLabel: string | undefined): { text: string; empty: boolean } {
-  const where = placeLabel ? ` around ${placeLabel.split(",")[0]}` : "";
-  const items = result?.items ?? [];
+export function describeResults(result: SearchResult | null, placeLabel: string | undefined, t: Translate, format: Format): { text: string; empty: boolean } {
+  const place = placeLabel?.split(",")[0];
+  const unchecked = result?.unchecked ?? 0;
+  // The ones at the end couldn't be checked against the surroundings asked for: never counted as found.
+  const items = (result?.items ?? []).slice(0, (result?.items.length ?? 0) - unchecked);
+  const uncheckedLine = unchecked ? [format.count("say.unchecked", unchecked)] : [];
   if (items.length === 0) {
-    return {
-      text: `I couldn't find an exact match${where} yet. I can widen the area, relax a filter, or look somewhere else. What would you like?`,
-      empty: true,
-    };
+    return { text: [place ? t("say.noMatchAround", { place }) : t("say.noMatch"), ...uncheckedLine, t("say.whatNext")].join(" "), empty: true };
   }
-  const n = items.length;
+  const parts = [place ? format.count("say.foundAround", items.length, { place }) : format.count("say.found", items.length)];
+  if (result?.widenedKm) parts.push(t("say.widened", { km: format.number(result.widenedKm) }));
   const first = items[0].listing;
-  const price = spokenPrice(first);
-  const parts = [`I found ${n === 1 ? "one home" : `${n} homes`}${where}.`];
-  if (result?.widenedKm) {
-    parts.push(
-      n === 1
-        ? `Nothing matched inside the town itself, so it's within ${result.widenedKm} kilometres.`
-        : `Nothing matched inside the town itself, so these are within ${result.widenedKm} kilometres, nearest first.`
-    );
-  }
-  parts.push(`${n === 1 ? "It's" : "The first is"} ${first.title}${price ? `, ${price}` : ""}.`);
-  parts.push("Tap any home to see it, or just tell me what to change.");
-  return { text: parts.join(" "), empty: false };
+  const value = first.mode === "buy" ? first.price_sale : first.price_monthly;
+  parts.push(
+    value
+      ? t(first.mode === "buy" ? "say.first" : "say.firstMonthly", { title: first.title, price: format.price(value, first.currency) })
+      : t("say.firstNoPrice", { title: first.title })
+  );
+  return { text: [...parts, ...uncheckedLine, t("say.tapHome")].join(" "), empty: false };
 }
 
 /** Waits for the search the last actions triggered to settle (debounce + fetch), up to a limit. */

@@ -1,147 +1,121 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ensureAiConsent } from "../ai/consent";
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import { useCallback, useEffect, useState } from "react";
+import { AudioModule, RecordingPresets, useAudioRecorder } from "expo-audio";
 import { File } from "expo-file-system";
-import { tts } from "./tts";
+import { ensureAiConsent } from "../ai/consent";
+import { getLocale } from "../i18n/native";
 import { suzaEndpointReady, suzaUrl } from "../suza/api";
-import type { ListenOptions, SpeechToText, SttStatus } from "./types";
+import { setAudioUse } from "./audioMode";
+import { transcriptionLanguage } from "./languages";
+import { VoiceError, type Mic } from "./session";
+import type { SpeechToText } from "./types";
+import { useVoiceSession } from "./useVoiceSession";
 
 /**
- * Native speech-to-text in Expo Go: record with expo-audio, then send the
- * clip to zouza.ai/api/suza/transcribe, which holds the
- * speech provider key; the app never does.
+ * Voice mode on the phone: expo-audio records and reports the input level, and each finished
+ * turn is sent to zouza.ai/api/suza/transcribe, which holds the speech provider key; the app
+ * never does.
  *
- * `available` is decided by asking the server (GET → { ok }), so the mic is
- * only offered when it will actually work. Recording is manual: it starts
- * when the person taps the mic and ends when they tap it again. Nothing
- * listens for silence or starts by itself.
+ * `available` is decided by asking the server (GET → { ok }), so the mic is only offered when
+ * it will actually work. Nothing is recorded before the person opens voice mode, and every
+ * recording is deleted from the phone as soon as it has been read.
  */
-/** Only a safety net for a mic someone forgot about: the clip is sent as it is. */
-const MAX_TURN_MS = 60_000;
-const HEARD_NOTHING = "I didn't hear anything. Tap the mic and try again.";
+
+/** One voice, one channel: a quarter of the upload of the old stereo setting, with nothing lost for speech. */
+const RECORDING = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64_000, isMeteringEnabled: true };
+const TRANSCRIBE_TIMEOUT_MS = 25_000;
+
+function removeFile(uri: string | null) {
+  if (!uri) return;
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // the system clears the cache folder in the end
+  }
+}
+
+async function transcribe(uri: string): Promise<string> {
+  const form = new FormData();
+  // A real file object: the app's fetch refuses React Native's old { uri, name, type } shape.
+  form.append("audio", new File(uri) as unknown as Blob);
+  form.append("language", transcriptionLanguage(getLocale()));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TRANSCRIBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(suzaUrl("/api/suza/transcribe"), { method: "POST", body: form, signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return ((await res.json()) as { text?: string }).text ?? "";
+  } catch (e) {
+    console.warn("[voice input] transcription failed", e);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function prepare(): Promise<string | null> {
+  if (!(await ensureAiConsent())) return "voice.error.consent";
+  const permission = await AudioModule.requestRecordingPermissionsAsync();
+  return permission.granted ? null : "voice.error.permission";
+}
 
 export function useSpeechToText(): SpeechToText {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const [status, setStatus] = useState<SttStatus>("requesting");
-  const [error, setError] = useState<string | null>(null);
-  const [available, setAvailable] = useState(false);
-  const partial = ""; // no live partials from a server round-trip
-  const cancelled = useRef(false);
-  const listening = useRef(false);
-  const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const optionsRef = useRef<ListenOptions>({});
-  const stopRef = useRef<() => Promise<string>>(async () => "");
+  const recorder = useAudioRecorder(RECORDING);
+  const [ready, setReady] = useState<boolean | null>(null);
 
   useEffect(() => {
     let alive = true;
-    suzaEndpointReady("/api/suza/transcribe").then((ok) => {
-      if (!alive) return;
-      setAvailable(ok);
-      setStatus(ok ? "idle" : "unavailable");
-      setError(ok ? null : "Voice input isn't available right now. Typing works.");
-    });
+    void suzaEndpointReady("/api/suza/transcribe").then((ok) => alive && setReady(ok));
     return () => {
       alive = false;
     };
   }, []);
 
-  const clearLimit = () => {
-    if (limit.current) clearTimeout(limit.current);
-    limit.current = null;
-  };
-
-  const start = useCallback(
-    async (options: ListenOptions = {}) => {
-      if (!available || listening.current) return;
-      optionsRef.current = options;
-      setError(null);
-      setStatus("requesting");
-      if (!(await ensureAiConsent())) {
-        setError("Voice input is off because AI is switched off in Profile. Typing works.");
-        setStatus("error");
-        return;
-      }
-      const permission = await AudioModule.requestRecordingPermissionsAsync();
-      if (!permission.granted) {
-        setError("Microphone access was declined. You can allow it in Settings, or keep typing.");
-        setStatus("error");
-        return;
-      }
-      try {
-        // Never record her own voice, and never let a line that is still loading cut the recording off.
-        await tts.stop();
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-        await recorder.prepareToRecordAsync();
-        recorder.record();
-        cancelled.current = false;
-        listening.current = true;
-        setStatus("listening");
-
-        // The person ends the turn by tapping again. This only catches a mic that was left on.
-        clearLimit();
-        limit.current = setTimeout(() => {
-          if (!listening.current) return;
-          void stopRef.current().then((text) => options.onResult?.(text));
-        }, MAX_TURN_MS);
-      } catch {
-        setError("Couldn't start recording on this device.");
-        setStatus("error");
-      }
-    },
-    [available, recorder]
-  );
-
-  const stop = useCallback(async () => {
-    if (!listening.current) return "";
-    listening.current = false;
-    clearLimit();
-    setStatus("transcribing");
-    try {
+  const createMic = useCallback((): Mic => {
+    /** Ends the recording and returns its file. */
+    const end = async () => {
       await recorder.stop();
-      const uri = recorder.uri;
-      if (!uri || cancelled.current) {
-        setStatus("idle");
-        return "";
-      }
-      const url = suzaUrl("/api/suza/transcribe");
-      const form = new FormData();
-      // A real file object: the app's fetch refuses React Native's old { uri, name, type } shape.
-      form.append("audio", new File(uri) as unknown as Blob);
-      form.append("language", "en");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25_000);
-      try {
-        const res = await fetch(url, { method: "POST", body: form, signal: controller.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as { text?: string };
-        const text = (json.text ?? "").trim();
-        if (!text) setError(HEARD_NOTHING);
-        setStatus(text ? "idle" : "error");
-        return text;
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (e) {
-      console.warn("[suza voice input] transcription failed", e);
-      setError("I couldn't reach the transcription service. Please type your message instead.");
-      setStatus("error");
-      return "";
-    } finally {
-      await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-    }
+      return recorder.uri;
+    };
+    return {
+      async start() {
+        try {
+          await setAudioUse("record");
+          await recorder.prepareToRecordAsync();
+          recorder.record();
+        } catch (e) {
+          console.warn("[voice input] could not start recording", e);
+          throw new VoiceError("voice.error.start");
+        }
+      },
+      level() {
+        const status = recorder.getStatus();
+        return status.isRecording ? (status.metering ?? null) : null;
+      },
+      async discard() {
+        removeFile(await end());
+      },
+      async finish() {
+        const uri = await end();
+        return async () => {
+          if (!uri) return "";
+          try {
+            return await transcribe(uri);
+          } finally {
+            removeFile(uri);
+          }
+        };
+      },
+      // Playback mode again, so the next thing heard is at full volume and the recording light goes out.
+      release: () => setAudioUse("play"),
+    };
   }, [recorder]);
-  stopRef.current = stop;
 
-  const cancel = useCallback(() => {
-    cancelled.current = true;
-    clearLimit();
-    if (listening.current) {
-      listening.current = false;
-      recorder.stop().catch(() => {});
-      setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-    }
-    setStatus(available ? "idle" : "unavailable");
-  }, [recorder, available]);
-
-  return { status, error, available, partial, start, stop, cancel };
+  return useVoiceSession({
+    available: ready === true,
+    unavailable: ready === false ? "voice.error.unavailable" : null,
+    partial: "", // no live partials from a server round-trip
+    createMic,
+    prepare,
+  });
 }

@@ -14,17 +14,22 @@ import { useSession } from "../lib/auth/session";
 import { fetchConversations, fetchRequests, setRequestStatus } from "../lib/supabase/social";
 import { Button } from "../components/ui/Button";
 import { describeBooking } from "../lib/booking/dates";
+import { listingName } from "../lib/social/names";
+import { useT } from "../lib/i18n/native";
+import { useFormat } from "../lib/i18n/useFormat";
 import type { BookingRequest, Conversation, Listing } from "../types";
 
 const statusTone = { pending: "muted", confirmed: "success", declined: "outline", cancelled: "outline" } as const;
-const statusLabel = { pending: "Awaiting owner", confirmed: "Confirmed", declined: "Declined", cancelled: "Cancelled" } as const;
 
 /** Airbnb's "Trips": every stay, move-in or viewing the user has requested. */
 export default function BookingsScreen() {
+  const t = useT();
+  const format = useFormat();
   const [bookings, setBookings] = useState<BookingRequest[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [homes, setHomes] = useState<Listing[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const session = useSession();
   const me = session.status === "signedIn" ? session.userId : null;
   // Nothing is drawn under the heading until the first read is back, so
@@ -43,9 +48,10 @@ export default function BookingsScreen() {
         setBookings(made);
         setConversations(threads);
         setError(null);
+        setFailed(false);
         setHomes(await findListings(made.map((b) => b.listing_id)));
       })
-      .catch(() => setError("Couldn’t load your requests. Check your connection."))
+      .catch(() => setFailed(true))
       .finally(() => setLoaded(true));
   }, [me, session.status]);
 
@@ -80,10 +86,10 @@ export default function BookingsScreen() {
       >
         <Image source={{ uri: listing?.images[0]?.uri }} style={styles.thumb} contentFit="cover" transition={motion.image} />
         <View style={{ flex: 1 }}>
-          <Text style={styles.title} numberOfLines={1}>{b.listing_title}</Text>
-          <Text style={styles.meta}>{describeBooking(b)}{b.guests ? ` · ${b.guests} guests` : ""}</Text>
-          <Badge label={statusLabel[b.status]} tone={statusTone[b.status]} style={{ marginTop: spacing.sm }} />
-          {!over(b) ? <Button label="Cancel request" variant="link" size="sm" onPress={() => void cancel(b.id)} style={{ marginTop: spacing.sm, alignSelf: "flex-start" }} /> : null}
+          <Text style={styles.title} numberOfLines={1}>{listingName(t, b.listing_title)}</Text>
+          <Text style={styles.meta}>{describeBooking(b, t, format)}{b.guests ? ` · ${format.count("count.guests", b.guests)}` : ""}</Text>
+          <Badge label={t(`bookings.${b.status}`)} tone={statusTone[b.status]} style={{ marginTop: spacing.sm }} />
+          {!over(b) ? <Button label={t("bookings.cancel")} variant="link" size="sm" onPress={() => void cancel(b.id)} style={{ marginTop: spacing.sm, alignSelf: "flex-start" }} /> : null}
         </View>
       </PressableScale>
     );
@@ -93,15 +99,15 @@ export default function BookingsScreen() {
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.heading}>Trips & viewings</Text>
-        {error ? <Text style={styles.meta}>{error}</Text> : null}
+        <Text style={styles.heading}>{t("bookings.title")}</Text>
+        {error || failed ? <Text style={styles.meta} accessibilityRole="alert">{error ?? t("bookings.failed")}</Text> : null}
         {!loaded ? null : (
           <Reveal variant="fade">
             {bookings.length === 0 ? (
               <EmptyState
-                title={me ? "No trips booked… yet!" : "Log in to see your requests"}
-                subtitle="Pick dates on any home to request a stay, a move-in date or a viewing. Requests show up here."
-                actionLabel={me ? "Start exploring" : "Log in"}
+                title={t(me ? "bookings.none" : "bookings.loggedOut")}
+                subtitle={t("bookings.none.body")}
+                actionLabel={t(me ? "app.exploring" : "app.logIn")}
                 onAction={() => router.push(me ? "/(tabs)" : "/auth/login")}
               />
             ) : (
@@ -109,7 +115,7 @@ export default function BookingsScreen() {
                 {upcoming.map(renderRow)}
                 {past.length > 0 ? (
                   <>
-                    <Text style={styles.section}>Declined or cancelled</Text>
+                    <Text style={styles.section}>{t("bookings.over")}</Text>
                     {past.map(renderRow)}
                   </>
                 ) : null}

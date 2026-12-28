@@ -9,21 +9,17 @@ import { Chip } from "../components/ui/Chip";
 import { TextField } from "../components/ui/TextField";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { Reveal } from "../components/ui/Reveal";
+import { Sentence } from "../components/ui/Sentence";
+import { useT } from "../lib/i18n/native";
 import type { ContactReason } from "../types";
 
 /** Where Contact Zouza goes. Shown to the user too, so they can write even without a mail app. */
 const SUPPORT_EMAIL = "info@zouza.ai";
 
-const reasons: { key: ContactReason; label: string }[] = [
-  { key: "rent", label: "I want to rent" },
-  { key: "list_property", label: "I want to list a property" },
-  { key: "sell", label: "I want to sell" },
-  { key: "buy", label: "I want to buy" },
-  { key: "partnership", label: "Partnership" },
-  { key: "support", label: "Support" },
-];
+const reasons: ContactReason[] = ["rent", "list_property", "sell", "buy", "partnership", "support"];
 
 export default function ContactScreen() {
+  const t = useT();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState<ContactReason>("rent");
@@ -34,8 +30,8 @@ export default function ContactScreen() {
   // There is no message service behind this screen yet, so the message goes
   // as an email from the user's own mail app, addressed and filled in for them.
   async function send() {
-    const subject = `Zouza: ${reasons.find((r) => r.key === reason)?.label ?? "Contact"}`;
-    const body = `Name: ${name}\nEmail: ${email}\n\n${message}`;
+    const subject = `Zouza: ${t(`contact.${reason}`)}`;
+    const body = `${t("contact.name")}: ${name}\n${t("account.email")}: ${email}\n\n${message}`;
     const url = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     try {
       await Linking.openURL(url);
@@ -48,41 +44,41 @@ export default function ContactScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Contact us" leading="back" />
+      <ScreenHeader title={t("contact.title")} leading="back" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
         {submitted ? (
           <Reveal variant="fade" style={styles.successWrap}>
             <Ionicons name="checkmark-circle" size={48} color={colors.success} />
-            <Text style={styles.successTitle}>Your email is ready</Text>
+            <Text style={styles.successTitle}>{t("contact.ready")}</Text>
             <Text style={styles.subtitle}>
-              Your mail app has opened with your message addressed to {SUPPORT_EMAIL}. Send it from there, and we’ll reply to {email}.
+              {t("contact.ready.body", { to: SUPPORT_EMAIL, email })}
             </Text>
-            <Button label="Back to home" variant="dark" style={{ marginTop: spacing.lg, alignSelf: "stretch" }} onPress={() => router.replace("/(tabs)")} />
+            <Button label={t("contact.home")} variant="dark" style={{ marginTop: spacing.lg, alignSelf: "stretch" }} onPress={() => router.replace("/(tabs)")} />
           </Reveal>
         ) : (
           <>
-            <Text style={styles.title}>How can we help?</Text>
-            <Text style={styles.subtitle}>Have a question, or want to partner with us? Send a message below.</Text>
+            <Text style={styles.title}>{t("contact.heading")}</Text>
+            <Text style={styles.subtitle}>{t("contact.body")}</Text>
 
-            <TextField label="Name" value={name} onChangeText={setName} placeholder="Your name" />
-            <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="you@example.com" />
+            <TextField label={t("contact.name")} value={name} onChangeText={setName} placeholder={t("contact.name.placeholder")} />
+            <TextField label={t("account.email")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder={t("account.email.placeholder")} />
 
-            <Text style={styles.label}>Reason</Text>
+            <Text style={styles.label}>{t("contact.reason")}</Text>
             <View style={styles.chipRow}>
               {reasons.map((r) => (
-                <Chip key={r.key} label={r.label} active={reason === r.key} onPress={() => setReason(r.key)} />
+                <Chip key={r} label={t(`contact.${r}`)} active={reason === r} onPress={() => setReason(r)} />
               ))}
             </View>
 
-            <TextField label="Message" value={message} onChangeText={setMessage} multiline placeholder="Tell us a bit more" />
+            <TextField label={t("contact.message")} value={message} onChangeText={setMessage} multiline placeholder={t("contact.message.placeholder")} />
 
             {noMailApp ? (
               <Text style={styles.noMail} accessibilityRole="alert">
-                No mail app is set up on this device. Write to us at <Text selectable style={styles.address}>{SUPPORT_EMAIL}</Text> instead.
+                <Sentence text={t("contact.noMail")} parts={{ email: <Text selectable style={styles.address}>{SUPPORT_EMAIL}</Text> }} />
               </Text>
             ) : null}
 
-            <Button label="Send message" variant="dark" style={{ marginTop: spacing.sm }} onPress={() => void send()} disabled={!name || !email || !message} />
+            <Button label={t("contact.send")} variant="dark" style={{ marginTop: spacing.sm }} onPress={() => void send()} disabled={!name || !email || !message} />
           </>
         )}
       </ScrollView>

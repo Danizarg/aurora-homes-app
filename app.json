@@ -51,7 +51,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Zouza uses the microphone so you can talk to Suza, your real estate assistant."
+          "microphonePermission": "Zouza uses the microphone so you can talk to your real estate assistant."
         }
       ],
       [

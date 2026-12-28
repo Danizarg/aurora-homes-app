@@ -4,13 +4,11 @@
 // above any sheet that is already open.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert, Platform } from "react-native";
+import { t } from "../i18n/native";
 
 const KEY = "zouza.aiConsent";
-
-const TITLE = "Use AI to answer you?";
-const MESSAGE =
-  "What you say or type to Suza, recordings of your voice and the listing details you enter would be sent to OpenAI. " +
-  "Without this, Zouza uses what your phone can do by itself. You can change your mind in Profile; the Privacy Policy is there too.";
+/** Photos are asked about on their own: the first question never mentioned them. */
+const PHOTO_KEY = "zouza.aiPhotoConsent";
 
 let asking: Promise<boolean> | null = null;
 
@@ -20,14 +18,16 @@ export async function hasAiConsent(): Promise<boolean> {
 
 export async function setAiConsent(granted: boolean): Promise<void> {
   await AsyncStorage.setItem(KEY, granted ? "granted" : "declined");
+  // Switching AI off withdraws the photos too; switching it on again asks about them afresh.
+  if (!granted) await AsyncStorage.removeItem(PHOTO_KEY);
 }
 
-function ask(): Promise<boolean> {
-  if (Platform.OS === "web") return Promise.resolve(typeof window !== "undefined" && window.confirm(`${TITLE}\n\n${MESSAGE}`));
+function ask(title: string, message: string): Promise<boolean> {
+  if (Platform.OS === "web") return Promise.resolve(typeof window !== "undefined" && window.confirm(`${title}\n\n${message}`));
   return new Promise((resolve) => {
-    Alert.alert(TITLE, MESSAGE, [
-      { text: "Not now", style: "cancel", onPress: () => resolve(false) },
-      { text: "Allow", onPress: () => resolve(true) },
+    Alert.alert(title, message, [
+      { text: t("photos.consent.deny"), style: "cancel", onPress: () => resolve(false) },
+      { text: t("photos.consent.allow"), onPress: () => resolve(true) },
     ], { cancelable: false });
   });
 }
@@ -36,7 +36,7 @@ function ask(): Promise<boolean> {
 export async function ensureAiConsent(): Promise<boolean> {
   const stored = await AsyncStorage.getItem(KEY);
   if (stored) return stored === "granted";
-  asking ??= ask()
+  asking ??= ask(t("ai.consent.title"), t("ai.consent.body"))
     .then(async (granted) => {
       await setAiConsent(granted);
       return granted;
@@ -45,4 +45,26 @@ export async function ensureAiConsent(): Promise<boolean> {
       asking = null;
     });
   return asking;
+}
+
+let askingPhotos: Promise<boolean> | null = null;
+
+/**
+ * True when photos may be sent to the AI (gallery sorting, staging). Asks once, and again only when
+ * the person taps something that needs it (`requested`); never while AI is switched off in Profile.
+ */
+export async function ensurePhotoConsent(requested = false): Promise<boolean> {
+  if ((await AsyncStorage.getItem(KEY)) === "declined") return false;
+  const stored = await AsyncStorage.getItem(PHOTO_KEY);
+  if (stored === "granted") return true;
+  if (stored && !requested) return false;
+  askingPhotos ??= ask(t("photos.consent.title"), t("photos.consent.body"))
+    .then(async (granted) => {
+      await AsyncStorage.setItem(PHOTO_KEY, granted ? "granted" : "declined");
+      return granted;
+    })
+    .finally(() => {
+      askingPhotos = null;
+    });
+  return askingPhotos;
 }

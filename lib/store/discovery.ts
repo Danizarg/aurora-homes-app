@@ -13,12 +13,12 @@ export interface SuzaMessage {
   role: "user" | "suza";
   text: string;
   at: string;
-  /** Quick replies Suza offered with this message. */
+  /** Quick replies Zouza offered with this message. */
   options?: { label: string; value: string }[];
 }
 
 export interface VoicePrefs {
-  /** Speak Suza's replies aloud. */
+  /** Speak Zouza's replies aloud. */
   speak: boolean;
   /** Replay the intro on next launch (set from settings). */
   replayIntro: boolean;
@@ -39,14 +39,14 @@ interface DiscoveryState {
   result: SearchResult | null;
   searching: boolean;
   messages: SuzaMessage[];
-  /** Questions Suza has already asked this conversation, so she never repeats one. */
+  /** Questions Zouza has already asked this conversation, so she never repeats one. */
   asked: string[];
   /** The user said "just show me everything": stop asking qualifying questions. */
   showAll: boolean;
   /**
-   * Suza is leading a voice-first journey (from the intro until results are
-   * shown or a listing is published): she asks the next question herself and
-   * listens for the answer. Session-only; never restored on relaunch.
+   * Zouza is leading a voice-first journey (from the intro until results are
+   * shown or a listing is published): she asks the next question herself. The
+   * microphone stays theirs to open. Session-only; never restored on relaunch.
    */
   guided: boolean;
   voice: VoicePrefs;
@@ -77,14 +77,14 @@ interface DiscoveryState {
 const filterKeys: (keyof SearchCriteria)[] = [
   "propertyTypes", "budgetMin", "budgetMax", "bedroomsMin", "bathroomsMin", "areaMin", "areaMax",
   "pool", "garage", "furnished", "seaView", "pets", "verifiedOnly", "dateStart", "dateEnd", "guests",
-  "rentalDuration", "distance", "queryText", "sort",
+  "rentalDuration", "distance", "surroundings", "queryText", "sort",
 ];
 
 let messageSeq = 0;
 
 /**
  * One store for the whole discovery experience: intent, criteria, camera,
- * results, selection, view mode, the Suza conversation and voice settings.
+ * results, selection, view mode, the conversation with Zouza and voice settings.
  * Preferences persist on the device; results and selection are session-only.
  */
 const initialState = {

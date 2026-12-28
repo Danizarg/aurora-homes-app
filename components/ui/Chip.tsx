@@ -11,7 +11,7 @@ interface ChipProps {
   onPress?: () => void;
 }
 
-/** Airbnb filter pill: hairline border, fills near-black when active, squeezes softly on tap. */
+/** Airbnb filter pill: hairline border, fills with the brand colour when active, squeezes softly on tap. */
 export function Chip({ label, active, icon, onPress }: ChipProps) {
   const fg = active ? colors.white : colors.text;
   return (
@@ -21,10 +21,12 @@ export function Chip({ label, active, icon, onPress }: ChipProps) {
         haptic.select();
         onPress?.();
       }}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!active }}
       style={[styles.chip, active && styles.chipActive]}
     >
       <View style={styles.inner}>
-        {icon ? <Ionicons name={icon} size={16} color={fg} style={{ marginRight: 6 }} /> : null}
+        {icon ? <Ionicons name={icon} size={16} color={fg} style={{ marginEnd: 6 }} /> : null}
         <Text style={[styles.label, { color: fg }]}>{label}</Text>
       </View>
     </PressableScale>
@@ -39,13 +41,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
-    marginRight: spacing.sm,
+    marginEnd: spacing.sm,
     marginBottom: spacing.sm,
     justifyContent: "center",
   },
   chipActive: {
-    backgroundColor: colors.text,
-    borderColor: colors.text,
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   inner: { flexDirection: "row", alignItems: "center" },
   label: { ...typography.smallMedium },

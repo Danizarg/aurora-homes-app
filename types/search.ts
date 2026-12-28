@@ -1,3 +1,4 @@
+import type { CriterionResult, NearbyCriterion } from "../lib/geo/nearby";
 import type { Listing, PropertyType } from "./index";
 
 /** What the user is here to do. "list" means sell or rent out their own property. */
@@ -56,7 +57,7 @@ export interface SearchCriteria {
   intent?: Exclude<Intent, "list">;
   /** The map viewport when the user is browsing by panning. */
   bounds?: GeoBounds;
-  /** The destination Suza or the search bar resolved. */
+  /** The destination Zouza or the search bar resolved. */
   target?: SearchTarget;
   propertyTypes?: PropertyType[];
   budgetMin?: number;
@@ -78,6 +79,8 @@ export interface SearchCriteria {
   guests?: number;
   rentalDuration?: RentalDuration;
   distance?: DistanceConstraint[];
+  /** Search by surroundings: while `on`, a home has to meet every one of these. */
+  surroundings?: { on: boolean; criteria: NearbyCriterion[] };
   /** Free text matched against title/area/city. */
   queryText?: string;
   sort?: "recommended" | "price_asc" | "price_desc";
@@ -91,6 +94,8 @@ export type Distances = Partial<Record<ProximityKind, number | null>>;
 export interface ScoredListing {
   listing: Listing;
   distances: Distances;
+  /** Search by surroundings: each criterion with the nearest place, and whether it is met (null = couldn't be checked). */
+  surroundings?: CriterionResult[];
 }
 
 export interface SearchResult {
@@ -99,6 +104,11 @@ export interface SearchResult {
   matchedBeforeDistance: number;
   /** Listings that matched everything else but whose distance could not be determined. */
   unknownDistance: number;
+  /**
+   * Search by surroundings: how many of `items`, at the end of the list, could not be fully
+   * checked. They are not matches and the UI says so.
+   */
+  unchecked?: number;
   /**
    * Set when nothing matched inside the named destination and the search was
    * widened to this radius (km) around it instead — the UI says so.

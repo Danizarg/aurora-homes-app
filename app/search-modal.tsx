@@ -10,6 +10,8 @@ import { Chip } from "../components/ui/Chip";
 import { IconButton } from "../components/ui/IconButton";
 import { Skeleton } from "../components/ui/Skeleton";
 import { pricePresets } from "../lib/listings/filter";
+import { useT } from "../lib/i18n/native";
+import { useFormat } from "../lib/i18n/useFormat";
 import { reverseGeocode, suggestPlaces } from "../lib/geo/geocode";
 import { boundsAround } from "../lib/geo/bounds";
 import { mapController } from "../lib/map/controller";
@@ -17,11 +19,7 @@ import { useDiscovery } from "../lib/store/discovery";
 import { haptic } from "../lib/ui/haptics";
 import type { Intent, SearchTarget } from "../types/search";
 
-const intents: { key: Exclude<Intent, "list">; label: string }[] = [
-  { key: "rent", label: "Rent" },
-  { key: "buy", label: "Buy" },
-  { key: "stay", label: "Stay" },
-];
+const intents: Exclude<Intent, "list">[] = ["rent", "buy", "stay"];
 
 const popular = ["Marbella", "Sevilla", "Valencia", "Málaga", "Madrid", "Barcelona"];
 
@@ -30,6 +28,8 @@ const popular = ["Marbella", "Sevilla", "Valencia", "Málaga", "Madrid", "Barcel
  * own location, intent and budget. Picking a place flies the map there.
  */
 export default function SearchModal() {
+  const t = useT();
+  const format = useFormat();
   const intent = useDiscovery((s) => s.intent);
   const criteria = useDiscovery((s) => s.criteria);
   const setIntent = useDiscovery((s) => s.setIntent);
@@ -87,7 +87,7 @@ export default function SearchModal() {
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const point = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       const place = await reverseGeocode(point);
-      const label = place?.city ? `${place.city}${place.country ? `, ${place.country}` : ""}` : "Around me";
+      const label = place?.city ? `${place.city}${place.country ? `, ${place.country}` : ""}` : t("search.aroundMe");
       setUserLocation(point, place?.city ?? null);
       pick({ label, point, bounds: boundsAround(point, 6), kind: "city", source: "device" });
     } finally {
@@ -110,12 +110,12 @@ export default function SearchModal() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <View style={styles.top}>
-        <IconButton icon="close" accessibilityLabel="Close" variant="outline" size={36} onPress={() => router.back()} />
+        <IconButton icon="close" accessibilityLabel={t("common.close")} variant="outline" size={36} onPress={() => router.back()} />
         <View style={styles.modeTabs}>
           {intents.map((i) => (
-            <Pressable key={i.key} onPress={() => { haptic.select(); setLocalIntent(i.key); }} style={styles.modeTab}>
-              <Text style={[styles.modeLabel, localIntent === i.key && styles.modeLabelActive]}>{i.label}</Text>
-              <View style={[styles.modeUnderline, localIntent === i.key && styles.modeUnderlineActive]} />
+            <Pressable key={i} onPress={() => { haptic.select(); setLocalIntent(i); }} accessibilityRole="tab" accessibilityState={{ selected: localIntent === i }} style={styles.modeTab}>
+              <Text style={[styles.modeLabel, localIntent === i && styles.modeLabelActive]}>{t(`bar.intent.${i}`)}</Text>
+              <View style={[styles.modeUnderline, localIntent === i && styles.modeUnderlineActive]} />
             </Pressable>
           ))}
         </View>
@@ -123,12 +123,12 @@ export default function SearchModal() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Where to?</Text>
+          <Text style={styles.panelTitle}>{t("search.title")}</Text>
           <View style={styles.searchBox}>
             <Ionicons name="search" size={20} color={colors.text} />
             <TextInput
               style={styles.searchInput}
-              placeholder="City, neighbourhood, address or landmark"
+              placeholder={t("search.placeholder")}
               placeholderTextColor={colors.textSecondary}
               value={query}
               onChangeText={(t) => { setQuery(t); setChosen(undefined); }}
@@ -137,7 +137,7 @@ export default function SearchModal() {
               autoFocus
             />
             {query ? (
-              <Pressable onPress={() => { setQuery(""); setChosen(undefined); }} hitSlop={8}>
+              <Pressable onPress={() => { setQuery(""); setChosen(undefined); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("search.clearText")}>
                 <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
               </Pressable>
             ) : null}
@@ -149,7 +149,7 @@ export default function SearchModal() {
               <Skeleton height={44} width="80%" />
             </View>
           ) : null}
-          {offline ? <Text style={styles.note}>Couldn’t reach the place search — check your connection. Popular cities below still work offline.</Text> : null}
+          {offline ? <Text style={styles.note}>{t("search.offline")}</Text> : null}
           {suggestions.map((s) => (
             <Pressable key={`${s.label}-${s.point.lat}`} style={styles.suggestion} onPress={() => pick(s)}>
               <View style={styles.suggestionIcon}><Ionicons name="location-outline" size={18} color={colors.text} /></View>
@@ -165,11 +165,11 @@ export default function SearchModal() {
               <Pressable style={styles.suggestion} onPress={useMyLocation} disabled={locating}>
                 <View style={[styles.suggestionIcon, { backgroundColor: colors.primaryLight }]}><Ionicons name="navigate" size={18} color={colors.primaryDark} /></View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.suggestionTitle}>{locating ? "Finding you…" : "Around me"}</Text>
-                  <Text style={styles.suggestionSub}>Uses your location, only when you ask</Text>
+                  <Text style={styles.suggestionTitle}>{t(locating ? "search.locating" : "search.aroundMe")}</Text>
+                  <Text style={styles.suggestionSub}>{t("search.aroundMe.body")}</Text>
                 </View>
               </Pressable>
-              <Text style={styles.popularTitle}>Popular</Text>
+              <Text style={styles.popularTitle}>{t("search.popular")}</Text>
               <View style={styles.chipRow}>
                 {popular.map((p) => (
                   <Chip key={p} label={p} active={chosen?.label.startsWith(p)} onPress={() => { setQuery(p); setChosen(undefined); }} />
@@ -180,24 +180,24 @@ export default function SearchModal() {
           {chosen ? (
             <Text style={styles.note}>
               <Ionicons name="checkmark-circle" size={12} color={colors.success} /> {chosen.label}
-              {chosen.source === "local" ? " · offline city table" : chosen.source === "device" ? " · your location" : ""}
+              {chosen.source === "local" || chosen.source === "device" ? ` · ${t(`search.source.${chosen.source}`)}` : ""}
             </Text>
           ) : null}
         </View>
 
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Budget</Text>
+          <Text style={styles.panelTitle}>{t("search.budget")}</Text>
           <View style={styles.chipRow}>
             {pricePresets(localIntent === "buy" ? "buy" : "rent").map((p) => (
-              <Chip key={p.label} label={p.label} active={budgetMax === p.value} onPress={() => setBudgetMax(p.value)} />
+              <Chip key={p.label} label={p.value === undefined ? t("filters.anyPrice") : t("filters.upTo", { price: format.price(p.value) })} active={budgetMax === p.value} onPress={() => setBudgetMax(p.value)} />
             ))}
           </View>
         </View>
       </ScrollView>
 
       <View style={styles.footer}>
-        <Button label="Clear" variant="link" onPress={() => { setQuery(""); setChosen(undefined); setBudgetMax(undefined); }} />
-        <Button label="Search" icon="search" onPress={search} style={{ paddingHorizontal: spacing.lg }} />
+        <Button label={t("search.clear")} variant="link" onPress={() => { setQuery(""); setChosen(undefined); setBudgetMax(undefined); }} />
+        <Button label={t("search.go")} icon="search" onPress={search} style={{ paddingHorizontal: spacing.lg }} />
       </View>
     </SafeAreaView>
   );
@@ -206,12 +206,12 @@ export default function SearchModal() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bgSecondary },
   top: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  modeTabs: { flexDirection: "row", paddingLeft: spacing.md, gap: spacing.lg, alignItems: "center" },
+  modeTabs: { flexDirection: "row", paddingStart: spacing.md, gap: spacing.lg, alignItems: "center" },
   modeTab: { alignItems: "center" },
   modeLabel: { ...typography.bodyMedium, color: colors.textSecondary },
   modeLabelActive: { color: colors.text, fontWeight: "600" },
   modeUnderline: { height: 2, alignSelf: "stretch", marginTop: 4, backgroundColor: "transparent" },
-  modeUnderlineActive: { backgroundColor: colors.text },
+  modeUnderlineActive: { backgroundColor: colors.primary },
   content: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
   panel: { backgroundColor: colors.white, borderRadius: radius.xl, padding: spacing.lg, ...shadow.card },
   panelTitle: { ...typography.h1, color: colors.text, marginBottom: spacing.lg },

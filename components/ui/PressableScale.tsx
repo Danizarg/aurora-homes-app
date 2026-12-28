@@ -1,6 +1,7 @@
-import { Pressable, type PressableProps } from "react-native";
+import { useState } from "react";
+import { Platform, Pressable, StyleSheet, type PressableProps } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
-import { motion } from "../../constants/theme";
+import { colors, motion } from "../../constants/theme";
 import { haptic } from "../../lib/ui/haptics";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -15,10 +16,12 @@ export interface PressableScaleProps extends PressableProps {
 /**
  * The one press feedback for the whole app: a quick spring squeeze on
  * press-in, a soft spring back on release. Replaces opacity flashes so taps
- * feel physical rather than flickery.
+ * feel physical rather than flickery. Reached with a keyboard, it shows a focus
+ * ring; the web draws its own, only for the keyboard.
  */
-export function PressableScale({ pressedScale = 0.97, haptics = false, onPressIn, onPressOut, style, disabled, ...rest }: PressableScaleProps) {
+export function PressableScale({ pressedScale = 0.97, haptics = false, onPressIn, onPressOut, onFocus, onBlur, style, disabled, ...rest }: PressableScaleProps) {
   const scale = useSharedValue(1);
+  const [focused, setFocused] = useState(false);
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
 
   return (
@@ -33,8 +36,20 @@ export function PressableScale({ pressedScale = 0.97, haptics = false, onPressIn
         scale.set(withSpring(1, motion.springWater));
         onPressOut?.(e);
       }}
-      style={[animatedStyle, typeof style === "function" ? undefined : style]}
+      onFocus={(e) => {
+        setFocused(true);
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        onBlur?.(e);
+      }}
+      style={[animatedStyle, typeof style === "function" ? undefined : style, focused && Platform.OS !== "web" && styles.focused]}
       {...rest}
     />
   );
 }
+
+const styles = StyleSheet.create({
+  focused: { outlineColor: colors.focus, outlineWidth: 2, outlineOffset: 2, outlineStyle: "solid" },
+});

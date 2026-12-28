@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authErrorMessage } from "./errors.ts";
+import { translate } from "../i18n/core.ts";
+import { authErrorKey } from "./errors.ts";
+
+const authErrorMessage = (code: string) => translate("en", authErrorKey(code));
 
 const table: Record<string, string> = {
   invalid_credentials: "That email and password don't match. Try again or reset your password.",

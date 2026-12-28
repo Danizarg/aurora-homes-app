@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_ROOMS, asksRentKind, parseCount, positioningForPriceMode, priceModeOf } from "./wizardAnswers.ts";
+import { MAX_ROOMS, asksRentKind, listingTypeOf, parseCount, positioningForPriceMode, positioningForType, priceModeOf, spokenListingType } from "./wizardAnswers.ts";
 
 test("count_accepts_plain_numbers", () => {
   assert.equal(parseCount("7"), 7);
@@ -35,4 +35,20 @@ test("rent_kind_asked_only_for_rentals_without_preset", () => {
   assert.equal(asksRentKind("rent", undefined), true);
   assert.equal(asksRentKind("sale", undefined), false);
   assert.equal(asksRentKind("rent", "rent_holiday"), false);
+});
+
+test("rent_to_own_is_a_long_let", () => {
+  assert.equal(positioningForType("rent_to_own", "rent_holiday"), "rent_long");
+  assert.equal(positioningForType("rent", "rent_holiday"), "rent_holiday");
+  assert.equal(listingTypeOf("rent_long", true), "rent_to_own");
+  assert.equal(listingTypeOf("rent_long", false), "rent");
+  assert.equal(listingTypeOf("sale", true), "sale");
+});
+
+test("spoken_listing_type", () => {
+  assert.equal(spokenListingType("rent to own, 1200 a month"), "rent_to_own");
+  assert.equal(spokenListingType("Alquiler con opción de compra"), "rent_to_own");
+  assert.equal(spokenListingType("I want to sell it"), "sale");
+  assert.equal(spokenListingType("for rent"), "rent");
+  assert.equal(spokenListingType("twelve hundred"), null);
 });

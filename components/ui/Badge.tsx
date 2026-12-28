@@ -21,7 +21,7 @@ const toneStyles: Record<NonNullable<BadgeProps["tone"]>, { bg: string; fg: stri
   light: { bg: colors.white, fg: colors.text },
   dark: { bg: colors.text, fg: colors.white },
   brand: { bg: colors.primaryLight, fg: colors.primaryDark },
-  success: { bg: "#E6F4E7", fg: colors.success },
+  success: { bg: colors.successLight, fg: colors.success },
   muted: { bg: colors.bgSecondary, fg: colors.textSecondary },
   outline: { bg: "transparent", fg: colors.text, border: colors.border },
 };
@@ -38,7 +38,7 @@ export function Badge({ label, tone = "light", icon, style }: BadgeProps) {
         style,
       ]}
     >
-      {icon ? <Ionicons name={icon} size={12} color={t.fg} style={{ marginRight: 4 }} /> : null}
+      {icon ? <Ionicons name={icon} size={12} color={t.fg} style={{ marginEnd: 4 }} /> : null}
       <Text style={[styles.label, { color: t.fg }]}>{label}</Text>
     </View>
   );

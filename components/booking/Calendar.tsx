@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, spacing, typography } from "../../constants/theme";
 import { addDays, startOfToday, toIsoDate } from "../../lib/booking/dates";
 import { haptic } from "../../lib/ui/haptics";
+import { useFormat } from "../../lib/i18n/useFormat";
 
 export interface DateRange {
   start?: string;
@@ -21,13 +22,16 @@ interface CalendarProps {
   months?: number;
 }
 
-const weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+/** Any Monday: the week's names are read off the seven days from here. */
+const A_MONDAY = new Date(2024, 0, 1);
 
 /**
  * Airbnb-style stacked month calendar: Monday-first grid, circled selection,
  * a tinted band between check-in and check-out, crossed-out unavailable days.
  */
 export function Calendar({ mode, value, onChange, blocked, minDate, months = 6 }: CalendarProps) {
+  const format = useFormat();
+  const weekdays = useMemo(() => Array.from({ length: 7 }, (_, i) => format.date(addDays(A_MONDAY, i), { weekday: "short" })), [format]);
   const min = minDate ?? startOfToday();
   const minIso = toIsoDate(min);
 
@@ -36,7 +40,7 @@ export function Calendar({ mode, value, onChange, blocked, minDate, months = 6 }
     const first = new Date(min.getFullYear(), min.getMonth(), 1);
     for (let i = 0; i < months; i++) {
       const monthStart = new Date(first.getFullYear(), first.getMonth() + i, 1);
-      const title = monthStart.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+      const title = format.date(monthStart, { month: "long", year: "numeric" });
       const lead = (monthStart.getDay() + 6) % 7; // Monday = 0
       const cells: (string | null)[] = Array(lead).fill(null);
       for (let d = new Date(monthStart); d.getMonth() === monthStart.getMonth(); d = addDays(d, 1)) {
@@ -46,7 +50,7 @@ export function Calendar({ mode, value, onChange, blocked, minDate, months = 6 }
       grids.push({ key: toIsoDate(monthStart), title, cells });
     }
     return grids;
-  }, [min, months]);
+  }, [min, months, format]);
 
   function isBlocked(iso: string) {
     return iso < minIso || !!blocked?.has(iso);
@@ -86,7 +90,7 @@ export function Calendar({ mode, value, onChange, blocked, minDate, months = 6 }
     <ScrollView showsVerticalScrollIndicator={false}>
       <View style={styles.weekdays}>
         {weekdays.map((d) => (
-          <Text key={d} style={styles.weekday}>{d}</Text>
+          <Text key={d} style={styles.weekday} numberOfLines={1}>{d}</Text>
         ))}
       </View>
       {monthGrids.map((month) => (
@@ -105,11 +109,14 @@ export function Calendar({ mode, value, onChange, blocked, minDate, months = 6 }
                   key={iso}
                   style={[styles.cell, inRange && styles.cellInRange, isStart && value.end && styles.cellBandStart, isEnd && styles.cellBandEnd]}
                   onPress={() => pick(iso)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected, disabled }}
+                  accessibilityLabel={format.date(new Date(`${iso}T12:00:00`), { weekday: "long", day: "numeric", month: "long" })}
                   disabled={disabled}
                 >
                   <View style={[styles.day, selected && styles.daySelected]}>
                     <Text style={[styles.dayText, disabled && styles.dayDisabled, selected && styles.dayTextSelected]}>
-                      {Number(iso.slice(-2))}
+                      {format.number(Number(iso.slice(-2)))}
                     </Text>
                   </View>
                 </Pressable>
@@ -130,8 +137,8 @@ const styles = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap" },
   cell: { width: `${100 / 7}%`, aspectRatio: 1, alignItems: "center", justifyContent: "center" },
   cellInRange: { backgroundColor: colors.bgSecondary },
-  cellBandStart: { backgroundColor: colors.bgSecondary, borderTopLeftRadius: 999, borderBottomLeftRadius: 999 },
-  cellBandEnd: { backgroundColor: colors.bgSecondary, borderTopRightRadius: 999, borderBottomRightRadius: 999 },
+  cellBandStart: { backgroundColor: colors.bgSecondary, borderTopStartRadius: 999, borderBottomStartRadius: 999 },
+  cellBandEnd: { backgroundColor: colors.bgSecondary, borderTopEndRadius: 999, borderBottomEndRadius: 999 },
   day: { width: "88%", aspectRatio: 1, borderRadius: 999, alignItems: "center", justifyContent: "center" },
   daySelected: { backgroundColor: colors.text },
   dayText: { ...typography.smallMedium, color: colors.text },

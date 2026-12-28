@@ -10,7 +10,8 @@ import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { completeFromUrl, resendConfirmation, sendPasswordReset } from "../../lib/auth/service";
 import { createCallbackHandler } from "../../lib/auth/callbackHandler";
 import { authLinks } from "../../lib/auth/links";
-import { authErrorMessage } from "../../lib/auth/errors";
+import { authErrorKey } from "../../lib/auth/errors";
+import { useT } from "../../lib/i18n/native";
 import { useLeaveAuth } from "../../lib/auth/useLeaveAuth";
 
 // One handler for the whole app run: a link that already signed someone in is never reused.
@@ -23,6 +24,7 @@ type CallbackView = { kind: "working" } | { kind: "idle" } | { kind: "error"; co
  * the raw URLs come from lib/auth/links, which has collected them since app start.
  */
 export default function AuthCallbackScreen() {
+  const t = useT();
   const leave = useLeaveAuth();
   const [view, setView] = useState<CallbackView>({ kind: "working" });
   const mounted = useRef(true);
@@ -64,19 +66,19 @@ export default function AuthCallbackScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Zouza account" leading="close" onLeading={leave} />
+      <ScreenHeader title={t("account.title")} leading="close" onLeading={leave} />
       <View style={styles.content}>
         {view.kind === "working" ? (
           <View style={styles.center}>
             <ActivityIndicator color={colors.text} />
-            <Text style={styles.body}>Signing you in…</Text>
+            <Text style={styles.body}>{t("account.signingIn")}</Text>
           </View>
         ) : view.kind === "error" ? (
           <LinkProblem code={view.code} onRetry={() => retry(view.url)} onDone={leave} />
         ) : (
           <>
-            <Text style={styles.body}>There&apos;s nothing to finish here. Open the link from your email again if you need to.</Text>
-            <Button label="Back to Zouza" onPress={leave} style={{ marginTop: spacing.lg }} />
+            <Text style={styles.body}>{t("account.nothing")}</Text>
+            <Button label={t("app.backToZouza")} onPress={leave} style={{ marginTop: spacing.lg }} />
           </>
         )}
       </View>
@@ -85,17 +87,18 @@ export default function AuthCallbackScreen() {
 }
 
 function LinkProblem({ code, onRetry, onDone }: { code: string; onRetry: () => void; onDone: () => void }) {
+  const t = useT();
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState<"confirm" | "reset" | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   async function send(kind: "confirm" | "reset") {
-    if (!email.trim()) return setNote("Enter your email.");
+    if (!email.trim()) return setNote("account.need.email");
     setBusy(kind);
     setNote(null);
     try {
       const r = kind === "confirm" ? await resendConfirmation(email) : await sendPasswordReset(email);
-      setNote(r.ok ? "Sent. Open the new link on this iPhone." : authErrorMessage(r.code));
+      setNote(r.ok ? "account.newSent" : authErrorKey(r.code));
     } finally {
       setBusy(null);
     }
@@ -103,17 +106,17 @@ function LinkProblem({ code, onRetry, onDone }: { code: string; onRetry: () => v
 
   return (
     <>
-      <Text style={styles.body}>{authErrorMessage(code)}</Text>
-      {code === "network" ? <Button label="Try again" onPress={onRetry} style={{ marginTop: spacing.lg }} /> : null}
+      <Text style={styles.body}>{t(authErrorKey(code))}</Text>
+      {code === "network" ? <Button label={t("common.retry")} onPress={onRetry} style={{ marginTop: spacing.lg }} /> : null}
       {code === "otp_expired" ? (
         <View style={{ marginTop: spacing.lg }}>
-          <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="you@example.com" />
-          <Button label="Send a new confirmation link" variant="outline" loading={busy === "confirm"} onPress={() => send("confirm")} />
-          <Button label="Send a new reset link" variant="outline" loading={busy === "reset"} onPress={() => send("reset")} style={{ marginTop: spacing.sm }} />
-          {note ? <Text style={styles.note}>{note}</Text> : null}
+          <TextField label={t("account.email")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder={t("account.email.placeholder")} />
+          <Button label={t("account.newConfirm")} variant="outline" loading={busy === "confirm"} onPress={() => send("confirm")} />
+          <Button label={t("account.newReset")} variant="outline" loading={busy === "reset"} onPress={() => send("reset")} style={{ marginTop: spacing.sm }} />
+          {note ? <Text style={styles.note}>{t(note)}</Text> : null}
         </View>
       ) : null}
-      <Button label="Back to Zouza" variant={code === "network" ? "outline" : "primary"} onPress={onDone} style={{ marginTop: spacing.lg }} />
+      <Button label={t("app.backToZouza")} variant={code === "network" ? "outline" : "primary"} onPress={onDone} style={{ marginTop: spacing.lg }} />
     </>
   );
 }

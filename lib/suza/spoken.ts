@@ -1,7 +1,7 @@
 /**
  * Small, forgiving readers for spoken answers ("two", "about 1,200 euros",
  * "yeah, it does", "skip that"). Deterministic and on-device; they return
- * null when unsure so Suza can ask again instead of guessing.
+ * null when unsure so Zouza can ask again instead of guessing.
  */
 
 const UNITS: Record<string, number> = {

@@ -2,24 +2,43 @@
 //
 // Layout, spacing, type scale and neutrals follow the Airbnb mobile app
 // (white canvas, near-black text, hairline dividers, 8/12px radii, pill
-// search bar, gradient primary button). The accent is Zouza's violet brand
-// scale from design/tokens.json in the zouza-ai repo (brand-500 #7255F0);
-// `brand` below is the only thing to change to re-skin the accent.
+// search bar, gradient primary button). The accent is Zouza's coral / orange /
+// red scale; `palette` below is the only thing to change to re-skin it.
 // The brand mark is components/brand/ZMark.tsx — never a sparkles icon.
+
+/** Coral to red. White text is readable (4.5:1) from 500 down; on 50–200 use 600 or darker for text. */
+export const palette = {
+  50: "#FFF4F0",
+  100: "#FFE5DD",
+  200: "#FFCABB",
+  300: "#FFA68F",
+  400: "#FF7657",
+  500: "#D73817",
+  600: "#BF3013",
+  700: "#9C2710",
+  800: "#7A2110",
+  900: "#541A12",
+  950: "#300D08",
+} as const;
 
 export const brand = {
   name: "Zouza",
-  assistant: "Suzi",
-  /** brand-500: the active tab, saved hearts, the Suzi orb, emphasised links. */
-  primary: "#7255F0",
-  /** brand-600: pressed / text-on-light accent. */
-  primaryDark: "#5E3FE0",
-  /** brand-100: tinted chips and icon circles. */
-  primaryLight: "#EEEAFE",
-  /** brand-900: dark bands and user chat bubbles. */
-  primaryDeep: "#2D1F7A",
-  /** Three-stop gradient used on primary buttons (Airbnb-style), brand-400 → 500 → 600. */
-  gradient: ["#8B72F3", "#7255F0", "#5E3FE0"] as const,
+  /** The assistant goes by the product's name. */
+  assistant: "Zouza",
+  /** 500: the active tab, saved hearts, the voice orb, selected controls, emphasised links. */
+  primary: palette[500],
+  /** 600: pressed, and accent text on light tints. */
+  primaryDark: palette[600],
+  /** 100: tinted chips and icon circles. */
+  primaryLight: palette[100],
+  /** 900: dark bands. */
+  primaryDeep: palette[900],
+  /** Orange, for map clusters and highlights. Always with dark text (5.7:1); white on it is unreadable. */
+  accent: "#F97316",
+  /** Behind the globe in the intro: near-black, with a trace of the warm palette. */
+  space: "#0B0708",
+  /** Three-stop gradient on primary buttons. White text is at least 4.5:1 on every stop, so #E4502A (3.8:1) became #D93C1A. */
+  gradient: ["#D93C1A", palette[500], palette[600]] as const,
 };
 
 export const colors = {
@@ -28,6 +47,11 @@ export const colors = {
   primaryDark: brand.primaryDark,
   primaryLight: brand.primaryLight,
   primaryDeep: brand.primaryDeep,
+  accent: brand.accent,
+  /** The faintest tint: selected rows and tiles. */
+  primaryTint: palette[50],
+  /** Border of a control resting on white that belongs to the brand (price markers). */
+  primaryBorder: palette[300],
 
   // Canvas
   white: "#FFFFFF",
@@ -47,14 +71,25 @@ export const colors = {
   borderStrong: "#222222",
   divider: "#EBEBEB",
 
+  // Interaction
+  /** Keyboard focus ring. */
+  focus: palette[700],
+  /** Fill of a solid control that can't be used right now. */
+  disabled: "#B0B0B0",
+
   // Status
   success: "#008A05",
-  error: "#C13515",
+  successLight: "#E6F4E7",
+  /** A wine red, apart from the brand's orange-red. Never colour alone: pair it with an icon or words. */
+  error: "#A3123A",
   warning: "#E07912",
 
   // Overlays
   scrim: "rgba(0,0,0,0.5)",
   overlayPill: "rgba(34,34,34,0.65)",
+  /** The approximate-area circle on maps (500 at 18% and 60%). */
+  mapArea: "rgba(215,56,23,0.18)",
+  mapAreaLine: "rgba(215,56,23,0.6)",
 } as const;
 
 export const spacing = {
@@ -175,5 +210,5 @@ export const layout = {
   controlHeight: 44,
 };
 
-export const theme = { brand, colors, spacing, radius, typography, shadow, layout };
+export const theme = { palette, brand, colors, spacing, radius, typography, shadow, layout };
 export type Theme = typeof theme;

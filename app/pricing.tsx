@@ -6,6 +6,9 @@ import { colors, spacing, typography } from "../constants/theme";
 import { Card } from "../components/ui/Card";
 import { Divider } from "../components/ui/Divider";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
+import { planInfo } from "../lib/billing/plans";
+import { useT } from "../lib/i18n/native";
+import { useFormat } from "../lib/i18n/useFormat";
 
 /**
  * Pricing: searching and one live home are free, Zouza takes no transaction fees, and bigger plans
@@ -13,46 +16,48 @@ import { ScreenHeader } from "../components/ui/ScreenHeader";
  * at the website to buy.
  */
 export default function PricingScreen() {
+  const t = useT();
+  const format = useFormat();
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScreenHeader leading="back" border={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Free to search. Your first home is free.</Text>
-        <Text style={styles.subtitle}>Searching, talking to Suzi and enquiring are free. So is listing your first home, with up to 15 photos.</Text>
+        <Text style={styles.title}>{t("pricing.title")}</Text>
+        <Text style={styles.subtitle}>{t("pricing.subtitle", { n: format.number(planInfo("free").photos) })}</Text>
 
         <View style={styles.plans}>
           <Card>
-            <Text style={styles.planWho}>Tenants and buyers</Text>
-            <Text style={styles.planPrice}>Free</Text>
-            <Text style={styles.planBody}>Search, save homes, ask Suzi anything, message owners and request viewings. Nothing is added to the rent or the price, at any point.</Text>
+            <Text style={styles.planWho}>{t("pricing.seekers")}</Text>
+            <Text style={styles.planPrice}>{t("pricing.free")}</Text>
+            <Text style={styles.planBody}>{t("pricing.seekers.body")}</Text>
           </Card>
           <Card>
-            <Text style={styles.planWho}>Owners</Text>
-            <Text style={styles.planPrice}>Free</Text>
-            <Text style={styles.planBody}>Create, preview and publish your first home at no cost. No commission when you rent or sell. Need more homes live? Choose a monthly plan.</Text>
+            <Text style={styles.planWho}>{t("pricing.owners")}</Text>
+            <Text style={styles.planPrice}>{t("pricing.free")}</Text>
+            <Text style={styles.planBody}>{t("pricing.owners.body")}</Text>
             <View style={{ marginTop: spacing.md }}>
-              <Button label="See plans" variant="outline" size="sm" onPress={() => router.push("/plans")} />
+              <Button label={t("pricing.seePlans")} variant="outline" size="sm" onPress={() => router.push("/plans")} />
             </View>
           </Card>
         </View>
 
         <Divider />
 
-        <Text style={styles.sectionTitle}>Price details</Text>
-        <Text style={styles.sectionBody}>Example: what a tenant pays at move-in on a €1,200 rental</Text>
-        <PriceRow label="Monthly rent" value="€1,200" />
-        <PriceRow label="Utilities (est.)" value="€150" />
-        <PriceRow label="Deposit" value="€1,200" />
-        <PriceRow label="Zouza fee" value="€0" />
+        <Text style={styles.sectionTitle}>{t("pricing.details")}</Text>
+        <Text style={styles.sectionBody}>{t("pricing.example", { price: format.price(1200) })}</Text>
+        <PriceRow label={t("pricing.rent")} value={format.price(1200)} />
+        <PriceRow label={t("pricing.utilities")} value={format.price(150)} />
+        <PriceRow label={t("pricing.deposit")} value={format.price(1200)} />
+        <PriceRow label={t("pricing.fee")} value={format.price(0)} />
         <View style={styles.totalDivider} />
-        <PriceRow label="Total due at move-in" value="€2,550" emphasize />
-        <Text style={[styles.sectionBody, { marginTop: spacing.sm }]}>Every euro goes to the owner or comes back to you as the deposit.</Text>
+        <PriceRow label={t("pricing.total")} value={format.price(2550)} emphasize />
+        <Text style={[styles.sectionBody, { marginTop: spacing.sm }]}>{t("pricing.where")}</Text>
 
         <Divider />
 
         <Card variant="flat">
-          <Text style={styles.cardTitle}>What Zouza does not do</Text>
-          <Text style={styles.cardBody}>Zouza does not process payments, collect rent, hold deposits or give legal, tax or financial advice. Agreements are made directly between owner and tenant or buyer.</Text>
+          <Text style={styles.cardTitle}>{t("assistant.limits")}</Text>
+          <Text style={styles.cardBody}>{t("pricing.limits.body")}</Text>
         </Card>
       </ScrollView>
     </SafeAreaView>

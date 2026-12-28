@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { LOCALES, translator } from "../i18n/core.ts";
 import { refusalMessage } from "./writeErrors.ts";
 
 test("a listing over the plan's limit says so, not that the connection is down", () => {
@@ -19,8 +20,8 @@ test("other failures are left to the caller", () => {
 });
 
 test("no message sends people to the website to buy anything", () => {
-  for (const code of ["listing_limit", "photo_limit", "content_rejected"]) {
-    assert.doesNotMatch(refusalMessage({ message: code })!, /zouza\.ai|website|web site|online|stripe|http/i);
+  for (const { code: locale } of LOCALES) for (const code of ["listing_limit", "photo_limit", "plan_required", "content_rejected"]) {
+    assert.doesNotMatch(refusalMessage({ message: code }, translator(locale))!, /zouza\.ai|website|web site|online|stripe|http/i);
   }
 });
 

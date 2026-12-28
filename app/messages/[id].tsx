@@ -11,15 +11,23 @@ import { ReportSheet } from "../../components/safety/ReportSheet";
 import { useSession } from "../../lib/auth/session";
 import { fetchRequests, fetchThread, markRead, sendMessage, watchMessages } from "../../lib/supabase/social";
 import { describeBooking } from "../../lib/booking/dates";
+import { listingName, personName } from "../../lib/social/names";
+import { arrowIcon } from "../../components/ui/Arrow";
+import { useT } from "../../lib/i18n/native";
+import { useFormat } from "../../lib/i18n/useFormat";
 import type { BookingRequest, Conversation, Message } from "../../types";
 
 export default function ConversationScreen() {
+  const t = useT();
+  const format = useFormat();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [conversation, setConversation] = useState<Conversation | undefined>();
   const [booking, setBooking] = useState<BookingRequest | undefined>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** A message key, unlike `error`, so the effect that sets it doesn't depend on the language. */
+  const [problem, setProblem] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const session = useSession();
   const me = session.status === "signedIn" ? session.userId : null;
@@ -33,17 +41,17 @@ export default function ConversationScreen() {
       fetchThread(me, id)
         .then(async (thread) => {
           if (!alive) return;
-          if (!thread) return setError("This conversation is no longer available.");
+          if (!thread) return setProblem("messages.gone");
           setConversation(thread.conversation);
           setMessages(thread.messages);
-          setError(null);
+          setProblem(null);
           void markRead(id);
           if (thread.conversation.booking_id) {
             const { made, received } = await fetchRequests(me);
             if (alive) setBooking([...made, ...received].find((b) => b.id === thread.conversation.booking_id));
           }
         })
-        .catch(() => alive && setError("Couldn't load this conversation. Check your connection."));
+        .catch(() => alive && setProblem("messages.threadFailed"));
       const stop = watchMessages(me, id, (message) => {
         add(message);
         void markRead(id);
@@ -66,27 +74,27 @@ export default function ConversationScreen() {
     setError(result.message);
   }
 
-  const name = conversation?.participant_name ?? "Owner";
+  const name = personName(t, conversation?.participant_name);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <View style={styles.header}>
-        <IconButton icon="chevron-back" accessibilityLabel="Back" variant="plain" size={40} onPress={() => router.back()} />
+        <IconButton icon={arrowIcon("back")} accessibilityLabel={t("common.back")} variant="plain" size={40} onPress={() => router.back()} />
         <Pressable style={styles.headerCenter} onPress={() => conversation && router.push(`/listing/${conversation.listing_id}`)}>
           <Avatar name={name} size={32} />
-          <View style={{ marginLeft: spacing.sm }}>
+          <View style={{ marginStart: spacing.sm }}>
             <Text style={styles.headerTitle}>{name}</Text>
-            <Text style={styles.headerSubtitle} numberOfLines={1}>{conversation?.listing_title}</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>{conversation ? listingName(t, conversation.listing_title) : ""}</Text>
           </View>
         </Pressable>
-        <IconButton icon="ellipsis-horizontal" accessibilityLabel="Report or block" variant="plain" size={40} onPress={() => conversation && setReportOpen(true)} />
+        <IconButton icon="ellipsis-horizontal" accessibilityLabel={t("messages.reportOrBlock")} variant="plain" size={40} onPress={() => conversation && setReportOpen(true)} />
       </View>
 
       {booking ? (
         <Pressable style={styles.bookingBar} onPress={() => router.push("/bookings")}>
           <Ionicons name="calendar-outline" size={18} color={colors.text} />
-          <Text style={styles.bookingText} numberOfLines={1}>{describeBooking(booking)}</Text>
-          <Text style={styles.bookingStatus}>{booking.status === "pending" ? "Awaiting owner" : booking.status === "confirmed" ? "Confirmed" : booking.status === "declined" ? "Declined" : "Cancelled"}</Text>
+          <Text style={styles.bookingText} numberOfLines={1}>{describeBooking(booking, t, format)}</Text>
+          <Text style={styles.bookingStatus}>{t(`bookings.${booking.status}`)}</Text>
         </Pressable>
       ) : null}
 
@@ -97,7 +105,7 @@ export default function ConversationScreen() {
           contentContainerStyle={styles.messagesList}
           ListHeaderComponent={
             <Text style={styles.notice}>
-              New messages appear here when you open the app. Suzi answers questions about the home on the listing page.
+              {t("messages.notice")}
             </Text>
           }
           renderItem={({ item }) => {
@@ -105,12 +113,12 @@ export default function ConversationScreen() {
             const ai = item.sender === "ai";
             return (
               <View style={[styles.messageRow, me && styles.messageRowMe]}>
-                {!me ? <Avatar name={ai ? "Suzi" : name} size={28} style={{ marginRight: spacing.sm, backgroundColor: ai ? colors.primary : colors.text }} /> : null}
+                {!me ? <Avatar name={ai ? "Zouza" : name} size={28} style={{ marginEnd: spacing.sm, backgroundColor: ai ? colors.primary : colors.text }} /> : null}
                 <View style={[styles.bubble, me ? styles.bubbleMe : ai ? styles.bubbleAi : styles.bubbleThem]}>
                   {ai ? (
                     <View style={styles.aiLabelRow}>
                       <ZMark size={10} color={colors.primaryDark} />
-                      <Text style={styles.aiLabel}>Suzi</Text>
+                      <Text style={styles.aiLabel}>Zouza</Text>
                     </View>
                   ) : null}
                   <Text style={me ? styles.bubbleTextMe : styles.bubbleText}>{item.text}</Text>
@@ -120,19 +128,19 @@ export default function ConversationScreen() {
           }}
         />
 
-        {error ? <Text style={styles.notice}>{error}</Text> : null}
+        {error || problem ? <Text style={styles.notice} accessibilityRole="alert">{error ?? t(problem!)}</Text> : null}
 
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
-            placeholder="Type a message"
+            placeholder={t("messages.placeholder")}
             placeholderTextColor={colors.textSecondary}
             value={input}
             onChangeText={setInput}
             onSubmitEditing={send}
             returnKeyType="send"
           />
-          <Pressable style={[styles.sendButton, !input.trim() && styles.sendIdle]} onPress={send} disabled={!input.trim()}>
+          <Pressable style={[styles.sendButton, !input.trim() && styles.sendIdle]} onPress={send} disabled={!input.trim()} accessibilityRole="button" accessibilityLabel={t("sheet.send")}>
             <Ionicons name="arrow-up" size={20} color={colors.white} />
           </Pressable>
         </View>
@@ -171,9 +179,9 @@ const styles = StyleSheet.create({
   messageRow: { flexDirection: "row", alignItems: "flex-end", maxWidth: "85%" },
   messageRowMe: { alignSelf: "flex-end" },
   bubble: { paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, borderRadius: radius.lg + 2 },
-  bubbleThem: { backgroundColor: colors.bgSecondary, borderBottomLeftRadius: radius.xs },
-  bubbleAi: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderBottomLeftRadius: radius.xs },
-  bubbleMe: { backgroundColor: colors.text, borderBottomRightRadius: radius.xs },
+  bubbleThem: { backgroundColor: colors.bgSecondary, borderBottomStartRadius: radius.xs },
+  bubbleAi: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderBottomStartRadius: radius.xs },
+  bubbleMe: { backgroundColor: colors.primary, borderBottomEndRadius: radius.xs },
   aiLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 2 },
   aiLabel: { ...typography.microBold, color: colors.primaryDark },
   bubbleText: { ...typography.body, fontSize: 15, lineHeight: 21, color: colors.text },

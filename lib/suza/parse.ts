@@ -1,11 +1,20 @@
 import type { PropertyType } from "../../types";
 import type { DistanceConstraint, Intent, ProximityKind, RentalDuration, SearchCriteria } from "../../types/search";
+import { isOnlyName, withoutName } from "./names.ts";
+
+/** Something she keeps in mind: the ending of a "say.note." message, and what goes in it. */
+export interface Note {
+  key: string;
+  params?: Record<string, string | number>;
+}
 
 /**
- * Deterministic understanding of what people say to Suza. It runs on the
+ * Deterministic understanding of what people say to Zouza. It runs on the
  * device with no keys and is the permanent fallback behind the optional
  * server planner. It extracts structured facts; it never invents places —
  * location phrases are returned as text for the geocoder to resolve.
+ *
+ * It reads English only: ask readsAsEnglish (language.ts) first.
  */
 export interface ParsedUtterance {
   intent?: Intent;
@@ -16,7 +25,7 @@ export interface ParsedUtterance {
   flexibleLocation?: boolean;
   patch: Partial<SearchCriteria>;
   /** Distance constraints that need a geocoded anchor ("within 15 minutes of Puerto Banús"). */
-  anchoredDistance?: { query: string; maxKm: number; note?: string };
+  anchoredDistance?: { query: string; maxKm: number; note?: Note };
   showAll?: boolean;
   clearFilters?: boolean;
   showSaved?: boolean;
@@ -25,7 +34,7 @@ export interface ParsedUtterance {
   zoom?: "in" | "out";
   viewMode?: "map" | "list";
   /** Things the user mentioned that have no filter yet (quiet, office, fast internet…). */
-  notes: string[];
+  notes: Note[];
   /** Short affirmative / negative answers, for yes/no follow-ups. */
   yesNo?: boolean;
 }
@@ -76,14 +85,14 @@ const proximityWords: [RegExp, ProximityKind, number][] = [
 const nearWords = /\b(near|close to|next to|by the|beside|walking distance (?:of|to|from)|nearby|around the|on the)\b/i;
 
 /** "within 500 m", "within 2 km", "within 15 minutes" → km, with a note about how minutes were read. */
-function withinKm(text: string): { km: number; note?: string; rest: string } | null {
+function withinKm(text: string): { km: number; note?: Note; rest: string } | null {
   const m = text.match(/within\s+(\d+(?:[.,]\d+)?)\s*(m|meters|metres|km|kilometers|kilometres|min|mins|minutes?)\b(?:\s*(walk|walking|drive|driving|by car))?\s*(?:of|from|to)?\s*/i);
   if (!m) return null;
   const n = toNumber(m[1]) ?? 0;
   const unit = m[2].toLowerCase();
   const mode = (m[3] ?? "").toLowerCase();
   let km: number;
-  let note: string | undefined;
+  let note: Note | undefined;
   if (unit.startsWith("km") || unit.startsWith("kilo")) km = n;
   else if (unit.startsWith("m")) {
     if (unit === "m" || unit.startsWith("met")) km = n / 1000;
@@ -91,7 +100,7 @@ function withinKm(text: string): { km: number; note?: string; rest: string } | n
       // minutes: no routing API, so convert to a straight-line radius and say so.
       const perMin = mode.includes("walk") ? 0.075 : mode.includes("driv") || mode.includes("car") ? 0.6 : 0.3;
       km = n * perMin;
-      note = `${n} min read as roughly ${km.toFixed(1)} km in a straight line${mode ? "" : " (say walking or driving to narrow it)"}.`;
+      note = { key: "minutes", params: { n, km: km.toFixed(1) } };
     }
   } else km = n;
   return { km: Math.max(0.1, km), note, rest: text.slice(m.index! + m[0].length) };
@@ -105,11 +114,11 @@ function locationPhrase(text: string): string | undefined {
 }
 
 export function parseUtterance(raw: string): ParsedUtterance {
-  const text = raw.trim();
-  const lower = text.toLowerCase();
   const patch: Partial<SearchCriteria> = {};
-  const notes: string[] = [];
+  const notes: Note[] = [];
   const result: ParsedUtterance = { patch, notes };
+  if (isOnlyName(raw)) return result;
+  const text = withoutName(raw);
 
   // ---- yes / no
   if (/^(yes|yeah|yep|sure|ok|okay|please|correct|right)\b/i.test(text)) result.yesNo = true;
@@ -251,15 +260,15 @@ export function parseUtterance(raw: string): ParsedUtterance {
   if (distance.length) patch.distance = dedupe(distance);
 
   // ---- things we can acknowledge but not filter (yet)
-  if (/\b(quiet|peaceful|calm)\b/i.test(text)) notes.push("a quiet area");
-  if (/\b(lively|busy|buzzing|nightlife)\b/i.test(text)) notes.push("a lively area");
-  if (/\b(work from home|remote work|home office|office)\b/i.test(text)) notes.push("space to work from home");
-  if (/\b(fast internet|fibre|fiber|wifi|wi-fi)\b/i.test(text)) notes.push("fast internet");
-  if (/\b(terrace|balcony|garden|outdoor space)\b/i.test(text)) notes.push("outdoor space");
-  if (/\b(elevator|lift|step[- ]free|wheelchair|accessible)\b/i.test(text)) notes.push("step-free access");
-  if (/\b(new build|new construction|newly built|brand new)\b/i.test(text)) notes.push("new construction");
-  if (/\b(renovation|fixer[- ]upper|project)\b/i.test(text)) notes.push("renovation projects");
-  if (/\b(family|kids|children)\b/i.test(text)) notes.push("family needs");
+  if (/\b(quiet|peaceful|calm)\b/i.test(text)) notes.push({ key: "quiet" });
+  if (/\b(lively|busy|buzzing|nightlife)\b/i.test(text)) notes.push({ key: "lively" });
+  if (/\b(work from home|remote work|home office|office)\b/i.test(text)) notes.push({ key: "office" });
+  if (/\b(fast internet|fibre|fiber|wifi|wi-fi)\b/i.test(text)) notes.push({ key: "internet" });
+  if (/\b(terrace|balcony|garden|outdoor space)\b/i.test(text)) notes.push({ key: "outdoor" });
+  if (/\b(elevator|lift|step[- ]free|wheelchair|accessible)\b/i.test(text)) notes.push({ key: "stepFree" });
+  if (/\b(new build|new construction|newly built|brand new)\b/i.test(text)) notes.push({ key: "newBuild" });
+  if (/\b(renovation|fixer[- ]upper|project)\b/i.test(text)) notes.push({ key: "renovation" });
+  if (/\b(family|kids|children)\b/i.test(text)) notes.push({ key: "family" });
 
   return result;
 }

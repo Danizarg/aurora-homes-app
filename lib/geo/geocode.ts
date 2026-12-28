@@ -1,6 +1,7 @@
 import type { GeoBounds, SearchTarget } from "../../types/search";
 import { lookupCoords } from "./cities";
 import { boundsAround } from "./bounds";
+import { getLocale } from "../i18n/native";
 
 /**
  * Forward geocoding through komoot's Photon (OpenStreetMap data, no key,
@@ -11,6 +12,8 @@ import { boundsAround } from "./bounds";
 
 const PHOTON = "https://photon.komoot.io/api/";
 const TIMEOUT_MS = 8_000;
+/** Photon writes names in these; everywhere else its default is the name used on the spot. */
+const photonLanguage = () => (["en", "de", "fr"].includes(getLocale()) ? getLocale() : "default");
 
 interface PhotonFeature {
   geometry: { coordinates: [number, number] };
@@ -96,7 +99,7 @@ export async function suggestPlaces(query: string, limit = 6, bias?: { lat: numb
   const q = query.trim();
   if (q.length < 2) return [];
   const biasParam = bias ? `&lat=${bias.lat}&lon=${bias.lng}&location_bias_scale=0.4` : "";
-  const json = await fetchJson<{ features?: PhotonFeature[] }>(`${PHOTON}?q=${encodeURIComponent(q)}&limit=${limit}&lang=en${biasParam}`);
+  const json = await fetchJson<{ features?: PhotonFeature[] }>(`${PHOTON}?q=${encodeURIComponent(q)}&limit=${limit}&lang=${photonLanguage()}${biasParam}`);
   const seen = new Set<string>();
   const out: SearchTarget[] = [];
   for (const f of json.features ?? []) {
@@ -135,7 +138,7 @@ export async function geocode(query: string): Promise<SearchTarget | null> {
 /** The city/area a point is in, for labels like "near you in Marbella". */
 export async function reverseGeocode(point: { lat: number; lng: number }): Promise<{ city?: string; country?: string } | null> {
   try {
-    const json = await fetchJson<{ features?: PhotonFeature[] }>(`https://photon.komoot.io/reverse?lat=${point.lat}&lon=${point.lng}&lang=en&limit=1`);
+    const json = await fetchJson<{ features?: PhotonFeature[] }>(`https://photon.komoot.io/reverse?lat=${point.lat}&lon=${point.lng}&lang=${photonLanguage()}&limit=1`);
     const p = json.features?.[0]?.properties;
     if (!p) return null;
     return { city: p.city ?? p.name, country: p.country };

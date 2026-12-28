@@ -16,45 +16,61 @@ import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, motion, radius, shadow, spacing, typography } from "../../constants/theme";
 import { Button } from "../../components/ui/Button";
-import { Badge } from "../../components/ui/Badge";
 import { TextField } from "../../components/ui/TextField";
 import { Divider } from "../../components/ui/Divider";
 import { PressableScale } from "../../components/ui/PressableScale";
 import { Reveal, nativeOnly } from "../../components/ui/Reveal";
 import { ZMark } from "../../components/brand/ZMark";
+import { BlockersNotice, ConfirmationsPanel } from "../../components/listing/ConfirmationsPanel";
+import { DetailsEditor } from "../../components/listing/DetailsEditor";
+import { ListerChoice } from "../../components/listing/ListerChoice";
+import { FloorPlanField, PlanOnWeb } from "../../components/listing/FloorPlanField";
+import { PhotoGrid } from "../../components/listing/PhotoGrid";
+import { ownWords } from "../../components/listing/fields";
+import { VoiceControls } from "../../components/suza/VoiceControls";
 import {
   type ListingDraftInput,
   type Positioning,
 } from "../../lib/ai/service";
-import { generateListing } from "../../lib/ai/suzi";
+import { checkListing, generateListing } from "../../lib/ai/suzi";
 import { lookupCoords } from "../../lib/geo/cities";
 import { geocode } from "../../lib/geo/geocode";
 import { invalidateRemoteListings } from "../../lib/search/service";
 import type { AiGeneratedContent, Listing } from "../../types";
 import { isSupabaseConfigured } from "../../lib/supabase/client";
-import { createListingInSupabase, PhotoUploadError, uploadListingImages } from "../../lib/supabase/listings";
+import { createListingInSupabase, PhotoUploadError, saveFloorPlan, uploadListingImages } from "../../lib/supabase/listings";
 import { photoLimitFor } from "../../lib/billing/plans";
 import { usePlan } from "../../lib/billing/usePlan";
 import { deleteStoredPhotos, shrinkPhoto } from "../../lib/supabase/photos";
+import { classifyPhotos } from "../../lib/supabase/photoAi";
 import { zouzaPhotoUrls } from "../../lib/supabase/photoRules";
 import { useSession } from "../../lib/auth/session";
 import { useDiscovery } from "../../lib/store/discovery";
 import { useVoiceGuide } from "../../lib/voice/useVoiceGuide";
 import { tts } from "../../lib/voice/tts";
-import { MAX_ROOMS, asksRentKind, parseCount, positioningForPriceMode, priceModeOf, type PriceMode } from "../../lib/listings/wizardAnswers";
-import { spokenGoOn, spokenNumber, spokenYesNo } from "../../lib/suza/spoken";
+import { latinDigits } from "../../lib/listings/amounts";
+import { LISTING_TYPES, MAX_ROOMS, asksRentKind, listingTypeOf, parseCount, positioningForType, priceModeOf, spokenListingType, type ListingType } from "../../lib/listings/wizardAnswers";
+import type { Confirmation } from "../../lib/listings/details";
+import { emptyDetails, evaluate, patchFromAnswer, type DetailsValue, type GapContext } from "../../lib/listings/draft";
+import { columnsFor, respond, seedAmenities, unseedAmenities } from "../../lib/listings/edit";
+import { answerQuestion, newInterview, nextQuestion, type Interview } from "../../lib/listings/interview";
+import { applyLabels, withCover, type EditablePhoto } from "../../lib/listings/photoSort";
+import { formatMoney, propertyTypeLabel } from "../../lib/listings/presentation";
+import {
+  heardDraft, heardFeatures, heardNext, heardNumber, heardOnlyNext, heardPublish, heardQuestions, heardRentKind, heardYesNo, type HeardFeature,
+} from "../../lib/listings/spokenDetails";
+import { inEnglish, onlyNext } from "../../lib/listings/spokenWords";
+import { BACK_ICON } from "../../lib/i18n/direction";
+import { useLocale, useT } from "../../lib/i18n/native";
 import { haptic } from "../../lib/ui/haptics";
 
-type WizardStep = "photos" | "address" | "price" | "chat" | "generating" | "review" | "preview" | "success";
+type WizardStep = "photos" | "address" | "price" | "chat" | "details" | "generating" | "review" | "preview" | "success";
+
+const listingTypeKey: Record<ListingType, string> = { rent: "listingType.rent", sale: "listingType.sale", rent_to_own: "listingType.rentToOwn" };
 
 const propertyTypes = ["apartment", "villa", "townhouse", "studio", "loft", "house"] as const;
 
-const generationStages = [
-  "Reading your answers",
-  "Writing the description",
-  "Creating the FAQ",
-  "Preparing your preview",
-];
+const generationStages = ["wiz.writing.1", "wiz.writing.2", "wiz.writing.3", "wiz.writing.4"];
 
 interface ChatAnswers {
   propertyType?: string;
@@ -66,68 +82,52 @@ interface ChatAnswers {
   positioning?: Positioning;
 }
 
-type Feature = "pool" | "seaView" | "terrace" | "garden" | "furnished" | "garage";
+type Feature = HeardFeature;
 
-const featureChoices: { key: Feature; label: string; spoken: RegExp }[] = [
-  { key: "pool", label: "Pool", spoken: /\bpool\b/i },
-  { key: "seaView", label: "Sea view", spoken: /\b(sea|ocean)\b/i },
-  { key: "terrace", label: "Terrace", spoken: /\b(terrace|balcony)\b/i },
-  { key: "garden", label: "Garden", spoken: /\bgarden\b/i },
-  { key: "furnished", label: "Furnished", spoken: /(?<!un)\bfurnished\b/i },
-  { key: "garage", label: "Parking", spoken: /\b(parking|garage)\b/i },
-];
+const featureKey: Record<Feature, string> = {
+  pool: "amenity.pool",
+  seaView: "feature.seaView",
+  terrace: "amenity.terrace",
+  garden: "amenity.garden",
+  furnished: "feature.furnished",
+  garage: "amenity.parking",
+};
+const features = Object.keys(featureKey) as Feature[];
+
+interface QuickReply {
+  /** A message key, or a plain number. */
+  label: string;
+  value: string | number | boolean;
+}
 
 interface ChatQuestion {
   field: keyof ChatAnswers;
-  ai: string;
-  quickReplies?: { label: string; value: string | number | boolean }[];
+  /** The message key of what Zouza asks. */
+  ask: string;
+  quickReplies?: QuickReply[];
   keyboardType?: "number-pad" | "default";
-  /** Several may apply: the answer is the chosen keys, comma separated. */
-  multi?: { key: Feature; label: string; spoken: RegExp }[];
+  /** Several features may apply: the answer is the chosen keys, comma separated. */
+  multi?: boolean;
   /** A room count: quick numbers plus a "+" that opens the number keypad. */
   count?: boolean;
 }
 
+const numbers = (upTo: number): QuickReply[] => Array.from({ length: upTo }, (_, i) => ({ label: String(i + 1), value: i + 1 }));
+
 const questions: ChatQuestion[] = [
-  {
-    field: "propertyType",
-    ai: "What type of property is this?",
-    quickReplies: propertyTypes.map((t) => ({ label: t.charAt(0).toUpperCase() + t.slice(1), value: t })),
-  },
-  {
-    field: "bedrooms",
-    ai: "How many bedrooms should I list?",
-    count: true,
-    quickReplies: [1, 2, 3, 4, 5].map((n) => ({ label: `${n}`, value: n })),
-  },
-  {
-    field: "bathrooms",
-    ai: "How many bathrooms?",
-    count: true,
-    quickReplies: [1, 2, 3].map((n) => ({ label: `${n}`, value: n })),
-  },
-  {
-    field: "sizeM2",
-    ai: "Roughly how big is it, in m²?",
-    keyboardType: "number-pad",
-  },
-  {
-    field: "petsAllowed",
-    ai: "Are pets allowed?",
-    quickReplies: [{ label: "Yes", value: true }, { label: "No", value: false }],
-  },
-  {
-    field: "features",
-    ai: "Which of these does it have? Pick all that apply.",
-    multi: featureChoices,
-  },
+  { field: "propertyType", ask: "wiz.chat.propertyType", quickReplies: propertyTypes.map((type) => ({ label: `propertyType.${type}`, value: type })) },
+  { field: "bedrooms", ask: "wiz.chat.bedrooms", count: true, quickReplies: numbers(5) },
+  { field: "bathrooms", ask: "wiz.chat.bathrooms", count: true, quickReplies: numbers(3) },
+  { field: "sizeM2", ask: "wiz.chat.size", keyboardType: "number-pad" },
+  { field: "petsAllowed", ask: "wiz.chat.pets", quickReplies: [{ label: "common.yes", value: true }, { label: "common.no", value: false }] },
+  { field: "features", ask: "wiz.chat.features", multi: true },
   {
     field: "positioning",
     // Rent or sale is chosen on the price step; this only asks which kind of rental.
-    ai: "Is it a long-term rental or a holiday stay?",
+    ask: "wiz.chat.rentKind",
     quickReplies: [
-      { label: "Long-term rental", value: "rent_long" },
-      { label: "Holiday stay", value: "rent_holiday" },
+      { label: "wiz.chat.rentLong", value: "rent_long" },
+      { label: "wiz.chat.rentHoliday", value: "rent_holiday" },
     ],
   },
 ];
@@ -138,24 +138,39 @@ interface ChatMessage {
   text: string;
 }
 
-const stepOrder: WizardStep[] = ["photos", "address", "price", "chat", "generating", "review", "preview", "success"];
+const stepOrder: WizardStep[] = ["photos", "address", "price", "chat", "details", "generating", "review", "preview", "success"];
 
 export default function AiListingBuilder() {
   const insets = useSafeAreaInsets();
-  // Suza (or the intent sheet) can arrive with the purpose already decided.
+  // Zouza (or the intent sheet) can arrive with the purpose already decided.
   const params = useLocalSearchParams<{ purpose?: string; duration?: string; from?: string }>();
   const presetPositioning: Positioning | undefined =
     params.purpose === "sell" ? "sale" : params.purpose === "rent_out" ? (params.duration === "short" ? "rent_holiday" : "rent_long") : undefined;
   const presetDuration = params.duration === "short" || params.duration === "seasonal" || params.duration === "long" ? params.duration : undefined;
   const [step, setStep] = useState<WizardStep>("photos");
-  const [images, setImages] = useState<string[]>([]);
+  const t = useT();
+  const { locale } = useLocale();
+  const [photos, setPhotos] = useState<EditablePhoto[]>([]);
+  // What the owner arranged by hand is never re-sorted.
+  const arranged = useRef({ ordered: false, pickedCover: false });
+  const asked = useRef(new Set<string>());
+  const [sorting, setSorting] = useState(false);
+  const [draggingPhoto, setDraggingPhoto] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [address, setAddress] = useState("");
   const [priceInput, setPriceInput] = useState("");
 
   const [picked, setPicked] = useState<Feature[]>([]);
-  const [depositInput, setDepositInput] = useState("");
-  const [utilitiesInput, setUtilitiesInput] = useState("");
+  const [details, setDetails] = useState<DetailsValue>(() => emptyDetails());
+  const [lister, setLister] = useState<"owner" | "agent">("owner");
+  const [corrected, setCorrected] = useState<{ furnished?: boolean }>({});
+  const [interview, setInterview] = useState<Interview>(newInterview);
+  // Zouza's second look at the answers, once: its questions stay open until the owner answers them.
+  const [aiQuestions, setAiQuestions] = useState<Confirmation[]>([]);
+  const [checking, setChecking] = useState(false);
+  const checked = useRef(false);
+  const [plan, setPlan] = useState<string | null>(null);
+  const [planSaved, setPlanSaved] = useState<boolean | null>(null);
   const [country, setCountry] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -165,16 +180,25 @@ export default function AiListingBuilder() {
   const [customCount, setCustomCount] = useState(false);
   const [countError, setCountError] = useState<string | null>(null);
   const introRef = useRef<string | null>(null);
-  const priceMode: PriceMode = priceModeOf(answers.positioning);
+  const priceMode = priceModeOf(answers.positioning);
+  const listingType = listingTypeOf(answers.positioning, !!details.rent_to_own);
 
-  function setPriceMode(mode: PriceMode) {
-    setAnswers((prev) => ({ ...prev, positioning: positioningForPriceMode(mode, prev.positioning) }));
+  function setListingType(type: ListingType) {
+    setAnswers((prev) => ({ ...prev, positioning: positioningForType(type, prev.positioning) }));
+    setDetails((prev) => ({ ...prev, rent_to_own: type === "rent_to_own" ? (prev.rent_to_own ?? emptyDetails(true).rent_to_own) : null }));
   }
 
   const [generated, setGenerated] = useState<AiGeneratedContent | null>(null);
+  const textEdited = useRef(false);
+  function editText(patch: Partial<AiGeneratedContent>) {
+    textEdited.current = true;
+    setGenerated((prev) => prev && { ...prev, ...patch });
+  }
   const [stageIndex, setStageIndex] = useState(0);
   const [publishedId, setPublishedId] = useState<string | null>(null);
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState<"published" | "draft" | null>(null);
+  const [savedAs, setSavedAs] = useState<"published" | "draft">("published");
+  const [detailsDropped, setDetailsDropped] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const session = useSession();
   // The most photos this person's plan allows on one home (the database enforces it too).
@@ -188,7 +212,7 @@ export default function AiListingBuilder() {
   const { city, addressArea } = splitAddress(address);
 
   async function pickImages() {
-    const room = maxPhotos - images.length;
+    const room = maxPhotos - photos.length;
     if (room <= 0 || preparing) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return;
@@ -204,34 +228,44 @@ export default function AiListingBuilder() {
     try {
       const shrunk: string[] = [];
       for (const a of result.assets.slice(0, room)) shrunk.push(await shrinkPhoto(a.uri, a.width, a.height));
-      setImages((prev) => [...prev, ...shrunk].slice(0, maxPhotos));
+      setPhotos((prev) => withCover([...prev, ...shrunk.map((uri) => ({ id: uri, uri }))].slice(0, maxPhotos)));
     } finally {
       setPreparing(false);
     }
   }
 
-  function removeImage(uri: string) {
-    setImages((prev) => prev.filter((i) => i !== uri));
-  }
+  // Zouza names the rooms and orders the gallery. Only with an account (the server asks for one), so
+  // someone who logs in later gets it then. Without an answer the photos stay as they were added.
+  const signedIn = session.status === "signedIn";
+  useEffect(() => {
+    const todo = photos.filter((p) => p.category === undefined && !asked.current.has(p.id));
+    if (!signedIn || todo.length === 0) return;
+    todo.forEach((p) => asked.current.add(p.id));
+    setSorting(true);
+    void classifyPhotos(todo).then((labels) => {
+      setSorting(false);
+      if (labels.size > 0) setPhotos((now) => applyLabels(now, labels, arranged.current));
+    });
+  }, [photos, signedIn]);
 
   function startChat() {
-    const intro = "A few quick questions, and I only write what you tell me.";
+    const intro = t("wiz.chat.intro");
     introRef.current = intro;
     setMessages([{ id: "intro", from: "ai", text: intro }]);
-    if (guided && useDiscovery.getState().voice.speak) void tts.prefetch(`${intro} ${questions[0].ai}`);
+    if (guided && useDiscovery.getState().voice.speak) void tts.prefetch(`${intro} ${t(questions[0].ask)}`);
     setQuestionIndex(0);
     setStep("chat");
     setTimeout(() => askNext(0), 500);
   }
 
   function submitFeatures(keys: Feature[]) {
-    const labels = featureChoices.filter((f) => keys.includes(f.key)).map((f) => f.label);
+    const labels = features.filter((f) => keys.includes(f)).map((f) => t(featureKey[f]));
     setPicked([]);
-    answerCurrentQuestion(labels.length ? labels.join(", ") : "None of these", keys.join(","));
+    answerCurrentQuestion(labels.length ? labels.join(", ") : t("wiz.chat.none"), keys.join(","));
   }
 
   function askNext(index: number) {
-    if (index < questions.length && questions[index].field === "positioning" && !asksRentKind(priceModeOf(answers.positioning), presetPositioning)) {
+    if (index < questions.length && questions[index].field === "positioning" && (listingType === "rent_to_own" || !asksRentKind(priceModeOf(answers.positioning), presetPositioning))) {
       askNext(index + 1);
       setQuestionIndex(index + 1);
       return;
@@ -239,22 +273,19 @@ export default function AiListingBuilder() {
     if (index >= questions.length) {
       setMessages((prev) => [
         ...prev,
-        { id: "done", from: "ai", text: "Thank you. I’ll write your listing from your answers." },
+        { id: "done", from: "ai", text: t("wiz.chat.done") },
       ]);
-      setTimeout(() => {
-        setStageIndex(0);
-        setStep("generating");
-      }, 900);
+      setTimeout(() => setStep("details"), 900);
       return;
     }
     presentQuestion(index);
   }
 
-  // A question shows when Suzi starts saying it (at most 6 s late, so it never hangs), and the
+  // A question shows when Zouza starts saying it (at most 6 s late, so it never hangs), and the
   // next question's audio loads while this one is answered, so voice and text stay together.
   function presentQuestion(index: number) {
     const id = `q-${index}`;
-    const text = questions[index].ai;
+    const text = t(questions[index].ask);
     let shown = false;
     const show = () => {
       if (shown) return;
@@ -271,12 +302,18 @@ export default function AiListingBuilder() {
     guide.say(spoken, (h) => handlers.current.chat(index, h), show);
     setTimeout(show, 6000);
     const next = questions[index + 1];
-    if (next && useDiscovery.getState().voice.speak) void tts.prefetch(next.ai);
+    if (next && useDiscovery.getState().voice.speak) void tts.prefetch(t(next.ask));
   }
 
   function answerCurrentQuestion(label: string, value: string | number | boolean) {
     const question = questions[questionIndex];
     setAnswers((prev) => ({ ...prev, [question.field]: value }));
+    if (question.field === "features") {
+      // Ticking "pool" says there is one, not who may use it: the details step asks that.
+      const has = String(value).split(",");
+      const ticked = { pool: has.includes("pool"), terrace: has.includes("terrace"), garden: has.includes("garden"), parking: has.includes("garage") };
+      setDetails((prev) => seedAmenities(unseedAmenities(prev, ticked), ticked));
+    }
     setMessages((prev) => [...prev, { id: `a-${questionIndex}`, from: "user", text: label }]);
     setTextAnswer("");
     setCustomCount(false);
@@ -289,27 +326,63 @@ export default function AiListingBuilder() {
   function submitCount() {
     const n = parseCount(textAnswer);
     if (n === null) {
-      setCountError(`Enter a number from 0 to ${MAX_ROOMS}.`);
+      setCountError(t("wiz.chat.countError", { max: MAX_ROOMS }));
       return;
     }
     answerCurrentQuestion(String(n), n);
   }
 
   function submitTextAnswer() {
-    const n = Number(textAnswer.replace(/[^0-9]/g, ""));
+    const n = Number(latinDigits(textAnswer).replace(/[^0-9]/g, ""));
     if (!n) {
-      setCountError("Enter the size in square metres, like 85.");
+      setCountError(t("wiz.chat.sizeError"));
       return;
     }
     answerCurrentQuestion(String(n), n);
+  }
+
+  /** The facts Zouza's questions are checked against. */
+  function factsContext(): GapContext {
+    const input = draftInput();
+    return {
+      mode: modeFor(input.positioning ?? "rent_long"),
+      price_monthly: input.priceMonthly ?? null,
+      bedrooms: input.bedrooms,
+      bathrooms: input.bathrooms,
+      size_m2: input.sizeM2,
+      furnished: input.furnished,
+      pets_allowed: input.petsAllowed,
+      free_text: generated?.long_description,
+      extra: aiQuestions,
+    };
+  }
+
+  /** A confirmed answer that settles a number or a yes/no also corrects the fact itself. */
+  function correctFacts(facts: Record<string, number | boolean> | null | undefined) {
+    if (!facts) return;
+    const { bedrooms, bathrooms, size_m2, pets_allowed, furnished } = facts;
+    setAnswers((prev) => ({
+      ...prev,
+      ...(typeof bedrooms === "number" ? { bedrooms } : {}),
+      ...(typeof bathrooms === "number" ? { bathrooms } : {}),
+      ...(typeof size_m2 === "number" ? { sizeM2: size_m2 } : {}),
+      ...(typeof pets_allowed === "boolean" ? { petsAllowed: pets_allowed } : {}),
+    }));
+    if (typeof furnished === "boolean") setCorrected({ furnished });
+  }
+
+  function answerConfirmation(c: Confirmation) {
+    if (c.status === "confirmed" && c.answer) correctFacts(patchFromAnswer(c.key, c.answer));
+    setDetails((prev) => respond(prev, c));
   }
 
   function draftInput(): ListingDraftInput {
     const positioning = answers.positioning ?? "rent_long";
     const intent: "rent_out" | "sell" = positioning === "sale" ? "sell" : "rent_out";
     const price = Number(priceInput) || 0;
-    const features = (answers.features ?? "").split(",");
-    const rentOnly = (text: string) => (intent === "rent_out" && Number(text) > 0 ? Number(text) : undefined);
+    const ticked = (answers.features ?? "").split(",");
+    const amenity = (kind: string) => details.amenities.find((a) => a.kind === kind);
+    const rentOnly = (n: number | null) => (intent === "rent_out" && n ? n : undefined);
     return {
       intent,
       positioning,
@@ -319,18 +392,31 @@ export default function AiListingBuilder() {
       bedrooms: answers.bedrooms ?? 0,
       bathrooms: answers.bathrooms ?? 0,
       sizeM2: answers.sizeM2 ?? 0,
-      pool: features.includes("pool"),
-      seaView: features.includes("seaView"),
-      terrace: features.includes("terrace"),
-      garden: features.includes("garden"),
-      furnished: features.includes("furnished"),
-      garage: features.includes("garage"),
+      pool: !!amenity("pool"),
+      seaView: ticked.includes("seaView"),
+      terrace: !!amenity("terrace"),
+      garden: !!amenity("garden"),
+      furnished: corrected.furnished ?? ticked.includes("furnished"),
+      garage: !!amenity("parking"),
+      parkingAccess: amenity("parking")?.access ?? undefined,
       petsAllowed: answers.petsAllowed ?? false,
       priceMonthly: intent === "rent_out" && price > 0 ? price : undefined,
       priceSale: intent === "sell" && price > 0 ? price : undefined,
-      utilitiesMonthly: rentOnly(utilitiesInput),
-      deposit: rentOnly(depositInput),
-      photoCount: images.length,
+      utilitiesMonthly: rentOnly(details.utilities_monthly),
+      deposit: rentOnly(details.deposit),
+      currency: details.currency,
+      details: {
+        amenities: details.amenities,
+        other_details: details.other_details,
+        max_occupants: details.max_occupants,
+        currency: details.currency,
+        advance_rent_months: details.advance_rent_months,
+        advance_includes_first_month: details.advance_includes_first_month,
+        upfront_charges: details.upfront_charges,
+        rental_conditions: details.rental_conditions,
+        rent_to_own: details.rent_to_own,
+      },
+      photoCount: photos.length,
     };
   }
 
@@ -351,7 +437,10 @@ export default function AiListingBuilder() {
     generateListing(draftInput()).then((content) => {
       if (!alive) return;
       clearInterval(interval);
-      setGenerated(content);
+      // Written again after the details changed: the owner's own edits to the text stay.
+      setGenerated((mine) =>
+        mine && textEdited.current ? { ...content, title: mine.title, short_summary: mine.short_summary, long_description: mine.long_description } : content
+      );
       setStageIndex(generationStages.length); // every stage ticked
       setTimeout(() => alive && setStep("review"), 350);
     });
@@ -362,15 +451,15 @@ export default function AiListingBuilder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
-  function buildListing(id: string, ownerId: string, imageUris: string[]): Listing {
+  function buildListing(id: string, ownerId: string, imageUris: string[], status: "published" | "draft"): Listing {
     const input = draftInput();
     const now = new Date().toISOString();
     return {
       id,
       owner_id: ownerId,
-      mode: input.intent === "sell" ? "buy" : input.positioning === "rent_holiday" ? "stay" : "rent",
+      mode: modeFor(input.positioning ?? "rent_long"),
       intent: input.intent,
-      title: generated?.title ?? "New listing",
+      title: generated?.title ?? t("listing.headline", { type: propertyTypeLabel[input.propertyType as Listing["property_type"]], city: input.city }),
       description: generated?.long_description ?? "",
       city: input.city,
       country: country ?? "Spain",
@@ -381,16 +470,8 @@ export default function AiListingBuilder() {
       size_m2: input.sizeM2,
       price_monthly: input.priceMonthly,
       price_sale: input.priceSale,
-      utilities_monthly: input.utilitiesMonthly,
-      deposit: input.deposit,
-      total_move_in_cost:
-        input.intent === "rent_out" && input.priceMonthly
-          ? (input.priceMonthly ?? 0) + (input.utilitiesMonthly ?? 0) + (input.deposit ?? 0)
-          : undefined,
       pets_allowed: input.petsAllowed,
-      pool: input.pool,
       sea_view: input.seaView,
-      garage: input.garage,
       furnished: input.furnished,
       verified_owner: false,
       verified_property: false,
@@ -398,47 +479,65 @@ export default function AiListingBuilder() {
       lng: geo?.lng ?? lookupCoords(input.addressArea, input.city)?.lng,
       location_approximate: geo ? geo.approximate : true,
       rental_duration: input.intent === "rent_out" ? presetDuration ?? (input.positioning === "rent_holiday" ? "short" : "long") : undefined,
-      status: "published",
-      images: imageUris.map((uri, i) => ({ id: `${id}-img-${i}`, listing_id: id, uri, position: i })),
+      status,
+      images: imageUris.map((uri, i) => ({
+        id: `${id}-img-${i}`,
+        listing_id: id,
+        uri,
+        position: i,
+        category: photos[i]?.category,
+        category_source: photos[i]?.category_source,
+        is_cover: photos[i]?.cover,
+      })),
       faq: generated?.faq ?? [],
       created_at: now,
       updated_at: now,
+      lister_type: lister,
+      // Amenities, pool and parking, deposit, charges, the move-in total, occupancy, rent-to-own,
+      // questions and answers: all from the details step, and only what was stated there.
+      ...undefinedForNull(columnsFor(details, factsContext(), generated?.language ?? locale)),
     };
   }
 
-  async function publish() {
+  async function save(status: "published" | "draft") {
     if (needsAccount) {
       // Log-in opens as a sheet over this wizard and closes back to this step, listing intact.
       router.push("/auth/login");
       return;
     }
-    setPublishing(true);
+    if (publishing) return;
+    setPublishing(status);
     setPublishError(null);
     try {
-      await publishNow();
+      await saveNow(status);
     } finally {
-      setPublishing(false);
+      setPublishing(null);
     }
   }
 
-  async function publishNow() {
+  async function saveNow(status: "published" | "draft") {
     if (session.status !== "signedIn") {
-      setPublishError("Publishing isn’t available right now. Please try again later.");
+      setPublishError(t("error.publishUnavailable"));
       return;
     }
     const ownerId = session.userId;
-    let problem = "Your listing wasn’t published. Check your connection and wording, then try again.";
+    let problem = t(status === "draft" ? "error.draftNotSaved" : "error.notPublished");
     try {
       const tempId = newId();
-      const uploadedUrls = await uploadListingImages(ownerId, tempId, images);
-      const saved = await createListingInSupabase(buildListing(tempId, ownerId, uploadedUrls), ownerId);
+      const uploadedUrls = await uploadListingImages(ownerId, tempId, photos.map((p) => p.uri));
+      const saved = await createListingInSupabase(buildListing(tempId, ownerId, uploadedUrls, status), ownerId);
       if ("id" in saved) {
+        // The home is stored either way; the success screen says when its plan isn't.
+        if (plan) setPlanSaved((await saveFloorPlan(saved.id, plan, null)) === "saved");
         invalidateRemoteListings();
         setPublishedId(saved.id);
+        setSavedAs(saved.heldBack ? "draft" : status);
+        setDetailsDropped(saved.detailsDropped);
         setStep("success");
         return;
       }
-      if (saved.problem) problem = saved.problem;
+      if (saved.blocker) problem = t(`publish.blocked.${saved.blocker}`);
+      else if (saved.problem) problem = saved.problem;
       // Not saved: take the photos back rather than leave them stored for nothing.
       void deleteStoredPhotos({ urls: zouzaPhotoUrls(uploadedUrls) });
     } catch (e) {
@@ -463,8 +562,8 @@ export default function AiListingBuilder() {
     });
   }
 
-  // ---------------------------------------------------------------- Suza's voice guide
-  // When Suza brought them here (from the intro, or after they asked her to list a place), she
+  // ---------------------------------------------------------------- Zouza's voice guide
+  // When Zouza brought them here (from the intro, or after they asked her to list a place), she
   // talks them through every step and listens for spoken answers. Taps and typing keep working.
   const [guided] = useState(() => params.from === "intro" || params.from === "suza" || useDiscovery.getState().guided);
   const guide = useVoiceGuide(guided);
@@ -474,6 +573,7 @@ export default function AiListingBuilder() {
     address: (_h: string) => {},
     price: (_h: string) => {},
     chat: (_i: number, _h: string) => {},
+    details: (_h: string) => {},
     review: (_h: string) => {},
     preview: (_h: string) => {},
   });
@@ -482,35 +582,35 @@ export default function AiListingBuilder() {
   // Refresh the spoken-answer handlers after every render so they always act on current state.
   useEffect(() => {
     handlers.current.photos = (h) => {
-      if (images.length > 0 && spokenGoOn(h)) setStep("address");
-      else guide.say("Add a few photos first, then say next.", (x) => handlers.current.photos(x));
+      if (photos.length > 0 && heardNext(inEnglish(h, locale))) setStep("address");
+      else guide.say(t("guide.photosFirst"), (x) => handlers.current.photos(x));
     };
     handlers.current.address = (h) => {
       const place = h
-        .replace(/^(it'?s|it is|the place is|we'?re|we are|located)?\s*(in|at|on)?\s*/i, "")
+        .replace(/^(it'?s|it is|the place is|we'?re|we are|located|sie ist|es ist|sie liegt|est[áa])?\s*(in der|in|at|on|en)?\s+/i, "")
         .replace(/[.!?]+$/, "")
         .trim();
       if (place.length < 2) {
-        guide.say("Sorry, which area and city is it in?", (x) => handlers.current.address(x));
+        guide.say(t("guide.addressAgain"), (x) => handlers.current.address(x));
         return;
       }
       setAddress(place);
-      guide.say(`${place}, got it.`);
+      guide.say(t("guide.addressSet", { place }));
       submitAddress(place);
     };
     handlers.current.price = (h) => {
-      const saysSale = /\b(sale|sell|selling)\b/i.test(h);
-      const saysRent = /\b(rent|rental|monthly|a month|per month)\b/i.test(h);
-      if (saysSale) setPriceMode("sale");
-      else if (saysRent) setPriceMode("rent");
-      const sale = saysSale ? true : saysRent ? false : isSale;
-      const n = spokenNumber(h);
+      const heard = spokenListingType(inEnglish(h, locale));
+      // "1,200 a month" on a rent-to-own is still a rent-to-own.
+      const type = heard === "rent" && listingType === "rent_to_own" ? listingType : heard;
+      if (type) setListingType(type);
+      const sale = type ? type === "sale" : isSale;
+      const n = heardNumber(inEnglish(h, locale));
       if (n === null || n <= 0) {
-        guide.say("Sorry, what price would you like?", (x) => handlers.current.price(x));
+        guide.say(t("guide.priceAgain"), (x) => handlers.current.price(x));
         return;
       }
       setPriceInput(String(Math.round(n)));
-      guide.say(`${Math.round(n).toLocaleString("en-GB")} euros${sale ? "" : " a month"}. Perfect.`);
+      guide.say(t(sale ? "guide.priceSetSale" : "guide.priceSetRent", { amount: formatMoney(Math.round(n), details.currency) }));
       startChat();
     };
     handlers.current.chat = (i, h) => {
@@ -518,48 +618,75 @@ export default function AiListingBuilder() {
       if (!q || i !== questionIndex) return;
       let answered: { label: string; value: string | number | boolean } | null = null;
       if (q.field === "positioning") {
-        if (/\b(sale|sell)/i.test(h)) answered = { label: "Sale", value: "sale" };
-        else if (/\b(holiday|short|vacation)/i.test(h)) answered = { label: "Holiday stay", value: "rent_holiday" };
-        else if (/\b(long|rental|rent)/i.test(h)) answered = { label: "Long-term rental", value: "rent_long" };
+        const kind = heardRentKind(inEnglish(h, locale));
+        if (kind) answered = { label: t(kind === "rent_long" ? "wiz.chat.rentLong" : "wiz.chat.rentHoliday"), value: kind };
       } else if (q.multi) {
-        const hits = q.multi.filter((o) => o.spoken.test(h));
-        if (hits.length || /\b(none|nothing|no)\b/i.test(h)) {
-          answered = { label: hits.map((o) => o.label).join(", ") || "None of these", value: hits.map((o) => o.key).join(",") };
-        }
-      } else if (q.quickReplies?.every((r) => typeof r.value === "boolean")) {
-        const yes = spokenYesNo(h);
-        if (yes !== null) answered = { label: yes ? "Yes" : "No", value: yes };
-      } else if (q.count) {
-        const n = spokenNumber(h);
-        if (n !== null && Number.isInteger(n) && n >= 0 && n <= MAX_ROOMS) answered = { label: String(n), value: n };
-      } else if (q.keyboardType === "number-pad") {
-        const n = spokenNumber(h);
-        if (n !== null && n >= 0) answered = { label: String(n), value: n };
-      } else if (q.quickReplies) {
-        const hit = q.quickReplies.find((r) => h.toLowerCase().includes(r.label.toLowerCase()));
-        if (hit) answered = { label: hit.label, value: hit.value };
-      } else if (h.trim()) {
-        answered = { label: h.trim(), value: h.trim() };
+        const heard = heardFeatures(inEnglish(h, locale));
+        if (heard) answered = { label: heard.map((f) => t(featureKey[f])).join(", ") || t("wiz.chat.none"), value: heard.join(",") };
+      } else if (q.field === "petsAllowed") {
+        const yes = heardYesNo(inEnglish(h, locale));
+        if (yes !== null) answered = { label: t(yes ? "common.yes" : "common.no"), value: yes };
+      } else if (q.count || q.keyboardType === "number-pad") {
+        const n = heardNumber(inEnglish(h, locale));
+        const fits = n !== null && n >= 0 && (q.count ? Number.isInteger(n) && n <= MAX_ROOMS : n > 0);
+        if (fits) answered = { label: String(n), value: n };
+      } else {
+        const hit = q.quickReplies?.find((r) => [t(r.label), String(r.value)].some((name) => h.toLowerCase().includes(name.toLowerCase())));
+        if (hit) answered = { label: t(hit.label), value: hit.value };
       }
       if (!answered) {
-        guide.say(`Sorry, I didn't catch that. ${q.ai}`, (x) => handlers.current.chat(i, x));
+        guide.say(`${t("voice.sorry")} ${t(q.ask)}`, (x) => handlers.current.chat(i, x));
         return;
       }
       answerCurrentQuestion(answered.label, answered.value);
     };
+    handlers.current.details = (h) => {
+      const ctx = factsContext();
+      const q = nextQuestion(interview, details, ctx, locale);
+      if (q ? (heardOnlyNext(h) || onlyNext(h, locale)) : heardNext(inEnglish(h, locale))) {
+        writeListing();
+        return;
+      }
+      if (!q) {
+        guide.say(t(blocked ? "voice.detailsOpen" : "voice.detailsDone"), (x) => handlers.current.details(x));
+        return;
+      }
+      const heard = answerQuestion(interview, q, h, details, ctx, locale);
+      if (!heard.understood) {
+        guide.say(`${t("voice.sorry")} ${q.text ?? t(q.key, q.params)}`, (x) => handlers.current.details(x));
+        return;
+      }
+      // The next question follows from the effect below, once the answer is on screen.
+      reply.current = heard.reply ? t(heard.reply.key, heard.reply.params) : null;
+      spokenQuestion.current = null;
+      correctFacts(heard.facts);
+      setInterview(heard.interview);
+      setDetails(heard.details);
+    };
     handlers.current.review = (h) => {
-      if (spokenGoOn(h)) setStep("preview");
-      else guide.say("Take your time. Say next when you're happy with it.", (x) => handlers.current.review(x));
+      if (heardNext(inEnglish(h, locale))) setStep("preview");
+      else guide.say(t("guide.reviewWait"), (x) => handlers.current.review(x));
     };
     handlers.current.preview = (h) => {
-      if (/\b(publish|post|go live|yes|yeah|do it|go ahead|sure)\b/i.test(h)) {
-        guide.say(needsAccount ? "First, log in or create an account. Your listing stays right here." : "Publishing it now.");
-        void publish();
+      if (checking) {
+        guide.say(t("confirm.checking"), (x) => handlers.current.preview(x));
+      } else if (heardDraft(inEnglish(h, locale))) {
+        void save("draft");
+      } else if (blockers.length > 0) {
+        if (heardQuestions(inEnglish(h, locale)) || heardYesNo(inEnglish(h, locale))) askAgain();
+        else guide.say(t("voice.blocked"), (x) => handlers.current.preview(x));
+      } else if (heardPublish(inEnglish(h, locale))) {
+        guide.say(t(needsAccount ? "guide.logIn" : "guide.publishing"));
+        void save("published");
       } else {
-        guide.say("No problem. Tap Publish whenever you're ready.");
+        guide.say(t("guide.notYet"));
       }
     };
   });
+
+  const ctxNow = factsContext();
+  const { amenities, confirmations, blockers } = evaluate(details, ctxNow);
+  const blocked = blockers.length > 0;
 
   // One line per step, spoken when the step appears.
   useEffect(() => {
@@ -570,59 +697,104 @@ export default function AiListingBuilder() {
     switch (step) {
       case "photos":
         guide.say(
-          isSale
-            ? "Let's get your home listed for sale. First, photos: tap Add photos and choose five to fifteen of your best rooms."
-            : "Let's get your place listed. First, photos: tap Add photos and choose five to fifteen of your best rooms."
+          t(isSale ? "guide.photosSale" : "guide.photosRent")
         );
         break;
       case "address":
-        guide.say("Where is it? The area and the city are enough, like Golden Mile, Marbella.", (h) => handlers.current.address(h));
+        guide.say(t("guide.address"), (h) => handlers.current.address(h));
         break;
       case "price":
         guide.say(
           isSale
-            ? "What price are you asking?"
+            ? t("guide.priceSale")
             : answers.positioning || presetPositioning
-              ? "What monthly rent would you like?"
-              : "Is it for rent or for sale, and at what price?",
+              ? t("guide.priceRent")
+              : t("guide.priceOpen"),
           (h) => handlers.current.price(h)
         );
         break;
       case "generating":
-        guide.say("Thank you. I'm writing your listing now, this takes a moment.");
+        guide.say(t("guide.writing"));
         break;
       case "review":
         guide.say(
-          `Here's what I wrote${generated?.title ? `: ${generated.title}` : ""}. Change anything you like, then say next.`,
+          t("guide.review", { title: generated?.title ?? "" }),
           (h) => handlers.current.review(h)
         );
         break;
       case "preview":
         guide.say(
-          "This is how it will look. Shall I publish it?",
+          blocked ? t("voice.blocked") : t("guide.preview"),
           (h) => handlers.current.preview(h)
         );
         break;
       case "success":
         useDiscovery.getState().setGuided(false);
-        guide.say("Your listing is live. You can open it now, or see it on the map.");
+        guide.say(savedAs === "draft" ? t("draft.saved") : t("guide.live"));
         break;
       default:
         break;
     }
-  }, [guided, step, guide, isSale, generated, answers.positioning, presetPositioning]);
+  }, [guided, step, guide, isSale, generated, answers.positioning, presetPositioning, blocked, savedAs, t]);
 
-  // Photos can only be picked by hand: once some are in, Suza offers to move on.
-  const hasPhotos = images.length > 0;
+  // The details step, asked one question at a time while the form fills in. The question also moves on
+  // when the owner answers it on screen instead; the pause lets them finish typing first.
+  const reply = useRef<string | null>(null);
+  const spokenQuestion = useRef<string | null>(null);
+  const question = guided && step === "details" ? nextQuestion(interview, details, ctxNow, locale) : null;
+  const questionId = guided && step === "details" ? (question?.id ?? "none") : null;
+  const questionText = question ? (question.text ?? t(question.key, question.params)) : t(blocked ? "voice.detailsOpen" : "voice.detailsDone");
+  useEffect(() => {
+    if (questionId === null || spokenQuestion.current === questionId) return;
+    const first = !spokenIds.current.has("details-intro");
+    const timer = setTimeout(
+      () => {
+        spokenIds.current.add("details-intro");
+        spokenQuestion.current = questionId;
+        const line = [first ? t("voice.detailsIntro") : reply.current, questionText].filter(Boolean).join(" ");
+        reply.current = null;
+        guide.say(line, (h) => handlers.current.details(h));
+      },
+      first || reply.current !== null || spokenQuestion.current === null ? 0 : 1500
+    );
+    return () => clearTimeout(timer);
+  }, [questionId, questionText, guide, t]);
+
+  // Photos can only be picked by hand: once some are in, Zouza offers to move on.
+  const hasPhotos = photos.length > 0;
   useEffect(() => {
     if (!guided || step !== "photos" || !hasPhotos || spokenIds.current.has("photos-added")) return;
     spokenIds.current.add("photos-added");
-    guide.say("Lovely. Add more if you like, or say next.", (h) => handlers.current.photos(h));
-  }, [guided, step, hasPhotos, guide]);
+    guide.say(t("guide.photosAdded"), (h) => handlers.current.photos(h));
+  }, [guided, step, hasPhotos, guide, t]);
 
   function goBack() {
+    // "Generating" is a wait and the chat a conversation that is over: neither is a place to go
+    // back to. The price step starts the chat again.
+    if (step === "review") return setStep("details");
+    if (step === "details") return setStep("price");
     const idx = stepOrder.indexOf(step);
     if (idx > 0) setStep(stepOrder[idx - 1]);
+  }
+
+  function writeListing() {
+    if (!checked.current) {
+      checked.current = true;
+      setChecking(true);
+      void checkListing(draftInput())
+        .then(setAiQuestions)
+        .finally(() => setChecking(false));
+    }
+    setStageIndex(0);
+    setStep("generating");
+  }
+
+  /** Back to the details, with everything skipped earlier asked again. */
+  function askAgain() {
+    setInterview(newInterview());
+    spokenQuestion.current = null;
+    spokenIds.current.delete("step-preview");
+    setStep("details");
   }
 
   const currentQuestion = questions[questionIndex];
@@ -633,21 +805,24 @@ export default function AiListingBuilder() {
     progressValue.set(withTiming(progress, { duration: 320, easing: Easing.out(Easing.cubic) }));
   }, [progress, progressValue]);
   const progressStyle = useAnimatedStyle(() => ({ width: `${progressValue.get() * 100}%` }));
-  const showFooter = step === "photos" || step === "address" || step === "price" || step === "review" || step === "preview";
+  const showFooter = step === "photos" || step === "address" || step === "price" || step === "details" || step === "review" || step === "preview";
+  const canSaveDraft = step === "details" || step === "review" || step === "preview";
 
   const footer: Record<string, { label: string; disabled?: boolean; onPress: () => void }> = {
-    photos: { label: "Next", disabled: images.length === 0, onPress: () => setStep("address") },
+    photos: { label: t("common.next"), disabled: photos.length === 0, onPress: () => setStep("address") },
     address: {
-      label: "Next",
+      label: t("common.next"),
       disabled: !address.trim(),
       onPress: () => submitAddress(address),
     },
-    price: { label: "Next", disabled: !(Number(priceInput) > 0), onPress: startChat },
-    review: { label: "Next", onPress: () => setStep("preview") },
-    preview: { label: "Publish listing", onPress: publish },
+    price: { label: t("common.next"), disabled: !(Number(priceInput) > 0), onPress: startChat },
+    details: { label: t("common.continue"), disabled: !(Number(priceInput) > 0), onPress: writeListing },
+    review: { label: t("common.next"), onPress: () => setStep("preview") },
+    preview: { label: t("listing.publish"), disabled: blocked || checking, onPress: () => void save("published") },
   };
 
-  const formattedPrice = `€${Number(priceInput || 0).toLocaleString("en-GB")}`;
+  const formattedPrice = formatMoney(Number(priceInput || 0), details.currency);
+  const cover = photos.find((p) => p.cover) ?? photos[0];
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -658,13 +833,13 @@ export default function AiListingBuilder() {
           onPress={() => (step === "photos" ? router.back() : goBack())}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel="Back"
+          accessibilityLabel={t("common.back")}
           style={styles.headerBack}
         >
-          <Ionicons name="chevron-back" size={24} color={colors.text} />
+          <Ionicons name={BACK_ICON} size={24} color={colors.text} />
         </PressableScale>
-        <Text style={styles.headerTitle}>List with Suzi</Text>
-        <Button label="Exit" variant="outline" size="sm" onPress={() => router.back()} />
+        <Text style={styles.headerTitle}>{t("wiz.title")}</Text>
+        <Button label={t("common.exit")} variant="outline" size="sm" onPress={() => router.back()} />
       </View>
       <View style={styles.progressTrack}>
         <Animated.View style={[styles.progressFill, progressStyle]} />
@@ -672,34 +847,40 @@ export default function AiListingBuilder() {
 
       {step === "photos" && (
         <StepFrame>
-        <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.stepTitle}>Add some photos of your place</Text>
-          <Text style={styles.stepBody}>Suzi works best with 5–15 clear photos of the interior, exterior and key rooms. When you publish, OpenAI checks them for content that isn’t allowed.</Text>
-          {preparing ? <Text style={styles.stepBody}>Getting your photos ready…</Text> : null}
+        <ScrollView contentContainerStyle={styles.content} scrollEnabled={!draggingPhoto}>
+          <Text style={styles.stepTitle}>{t("wiz.photos.title")}</Text>
+          <Text style={styles.stepBody}>{t("wiz.photos.body")}</Text>
+          {preparing ? <Text style={styles.stepBody}>{t("wiz.photos.preparing")}</Text> : null}
 
-          {images.length === 0 ? (
+          {photos.length === 0 ? (
             <PressableScale pressedScale={0.98} haptics accessibilityRole="button" style={styles.uploadDropzone} onPress={pickImages}>
               <Ionicons name="images-outline" size={40} color={colors.text} />
-              <Text style={styles.uploadTitle}>Add photos</Text>
-              <Text style={styles.uploadBody}>Choose from your library</Text>
+              <Text style={styles.uploadTitle}>{t("photos.add")}</Text>
+              <Text style={styles.uploadBody}>{t("wiz.photos.library")}</Text>
             </PressableScale>
           ) : (
-            <View style={styles.photoGrid}>
-              {images.map((uri, i) => (
-                <View key={uri} style={[styles.photoTile, i === 0 && styles.photoTileCover]}>
-                  <Image source={{ uri }} style={styles.photoImage} contentFit="cover" transition={motion.image} />
-                  {i === 0 ? <Badge label="Cover photo" style={styles.coverBadge} /> : null}
-                  <PressableScale pressedScale={0.88} style={styles.removePhoto} onPress={() => removeImage(uri)} hitSlop={6} accessibilityRole="button" accessibilityLabel="Remove photo">
-                    <Ionicons name="close" size={14} color={colors.text} />
-                  </PressableScale>
-                </View>
-              ))}
-              <PressableScale pressedScale={0.97} accessibilityRole="button" style={styles.addPhotoTile} onPress={pickImages}>
-                <Ionicons name="add" size={28} color={colors.text} />
-                <Text style={styles.addPhotoLabel}>Add more</Text>
-              </PressableScale>
-            </View>
+            <>
+              <Text style={styles.photoNote} accessibilityLiveRegion="polite">
+                {t("photos.limit", { count: photos.length, max: maxPhotos })}
+                {sorting ? ` · ${t("photos.sorting")}` : ""}
+              </Text>
+              <Text style={styles.photoNote}>{photos.length >= maxPhotos ? t("photos.limitReached", { max: maxPhotos }) : t("photos.longPressHint")}</Text>
+              <PhotoGrid
+                photos={photos}
+                onAdd={photos.length < maxPhotos ? () => void pickImages() : undefined}
+                onDragging={setDraggingPhoto}
+                onChange={(next, what) => {
+                  if (what === "order") arranged.current.ordered = true;
+                  if (what === "cover") arranged.current.pickedCover = true;
+                  setPhotos(next);
+                }}
+              />
+              {photos.some((p) => p.category) ? <Text style={styles.photoNote}>{t("photos.categoryNote")}</Text> : null}
+            </>
           )}
+          <View style={styles.plan}>
+            <FloorPlanField uri={plan} onChange={setPlan} />
+          </View>
         </ScrollView>
         </StepFrame>
       )}
@@ -707,13 +888,13 @@ export default function AiListingBuilder() {
       {step === "address" && (
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-          <Text style={styles.stepTitle}>Where’s your place located?</Text>
-          <Text style={styles.stepBody}>Just the area and city. This is shown publicly, so leave out your street and house number.</Text>
+          <Text style={styles.stepTitle}>{t("wiz.address.title")}</Text>
+          <Text style={styles.stepBody}>{t("wiz.address.body")}</Text>
           <TextField
-            label="Area, City"
+            label={t("wiz.address.label")}
             value={address}
             onChangeText={setAddress}
-            placeholder="e.g. Golden Mile, Marbella"
+            placeholder={t("wiz.address.placeholder")}
             autoFocus
             returnKeyType="next"
             onSubmitEditing={() => {
@@ -727,27 +908,27 @@ export default function AiListingBuilder() {
       {step === "price" && (
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-          <Text style={styles.stepTitle}>Now, set your price</Text>
-          <Text style={styles.stepBody}>This is what people see in search. You can change it at any time.</Text>
+          <Text style={styles.stepTitle}>{t("wiz.price.title")}</Text>
+          <Text style={styles.stepBody}>{t("wiz.price.body")}</Text>
           <View style={styles.modeSwitch} accessibilityRole="radiogroup">
-            {(["rent", "sale"] as const).map((m) => (
+            {LISTING_TYPES.map((m) => (
               <PressableScale
                 key={m}
                 pressedScale={0.97}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: priceMode === m }}
-                style={[styles.modeOption, priceMode === m && styles.modeOptionActive]}
+                accessibilityState={{ selected: listingType === m }}
+                style={[styles.modeOption, listingType === m && styles.modeOptionActive]}
                 onPress={() => {
                   haptic.select();
-                  setPriceMode(m);
+                  setListingType(m);
                 }}
               >
-                <Text style={[styles.modeText, priceMode === m && styles.modeTextActive]}>{m === "rent" ? "Rent" : "Sale"}</Text>
+                <Text style={[styles.modeText, listingType === m && styles.modeTextActive]}>{t(listingTypeKey[m])}</Text>
               </PressableScale>
             ))}
           </View>
           <View style={styles.priceEntry}>
-            <Text style={styles.priceCurrency}>€</Text>
+            <Text style={styles.priceCurrency}>{details.currency === "EUR" ? "€" : details.currency}</Text>
             <TextInput
               style={styles.priceInput}
               value={priceInput}
@@ -757,17 +938,11 @@ export default function AiListingBuilder() {
               placeholderTextColor={colors.textTertiary}
               autoFocus
             />
-            {priceMode === "rent" ? <Text style={styles.priceUnit}>/ month</Text> : null}
+            {priceMode === "rent" ? <Text style={styles.priceUnit} numberOfLines={1}>{t("wiz.price.perMonth")}</Text> : null}
           </View>
           <Text style={styles.priceHint}>
-            {priceMode === "rent" ? "The monthly rent." : "The full asking price."}
+            {listingType === "rent_to_own" ? t("listingType.rentToOwn.hint") : t(priceMode === "rent" ? "wiz.price.rentHint" : "wiz.price.saleHint")}
           </Text>
-          {priceMode === "rent" ? (
-            <View style={{ marginTop: spacing.lg }}>
-              <TextField label="Deposit (€), optional" value={depositInput} onChangeText={(v) => setDepositInput(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
-              <TextField label="Utilities per month (€), optional" value={utilitiesInput} onChangeText={(v) => setUtilitiesInput(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
-            </View>
-          ) : null}
         </ScrollView>
         </StepFrame>
       )}
@@ -786,7 +961,7 @@ export default function AiListingBuilder() {
                 {m.from === "ai" ? (
                   <View style={styles.aiLabelRow}>
                     <ZMark size={10} color={colors.primaryDark} />
-                    <Text style={styles.aiLabel}>Suzi</Text>
+                    <Text style={styles.aiLabel}>Zouza</Text>
                   </View>
                 ) : null}
                 <Text style={m.from === "ai" ? styles.bubbleTextAi : styles.bubbleTextUser}>{m.text}</Text>
@@ -803,10 +978,10 @@ export default function AiListingBuilder() {
                       style={styles.chatInput}
                       value={textAnswer}
                       onChangeText={(v) => {
-                        setTextAnswer(v.replace(/[^0-9]/g, ""));
+                        setTextAnswer(latinDigits(v).replace(/[^0-9]/g, ""));
                         setCountError(null);
                       }}
-                      placeholder={currentQuestion.field === "bathrooms" ? "Number of bathrooms" : "Number of bedrooms"}
+                      placeholder={t(currentQuestion.field === "bathrooms" ? "wiz.chat.bathroomsField" : "wiz.chat.bedroomsField")}
                       placeholderTextColor={colors.textSecondary}
                       keyboardType="number-pad"
                       maxLength={2}
@@ -816,7 +991,7 @@ export default function AiListingBuilder() {
                     <PressableScale
                       pressedScale={0.9}
                       accessibilityRole="button"
-                      accessibilityLabel="Send answer"
+                      accessibilityLabel={t("wiz.chat.send")}
                       style={[styles.sendButton, !textAnswer.trim() && styles.sendIdle]}
                       onPress={submitCount}
                     >
@@ -828,27 +1003,27 @@ export default function AiListingBuilder() {
               ) : currentQuestion.multi ? (
                 <View>
                   <View style={styles.chipRow}>
-                    {currentQuestion.multi.map((option) => {
-                      const on = picked.includes(option.key);
+                    {features.map((option) => {
+                      const on = picked.includes(option);
                       return (
                         <PressableScale
-                          key={option.key}
+                          key={option}
                           pressedScale={0.95}
                           accessibilityRole="checkbox"
-                          accessibilityLabel={option.label}
+                          accessibilityLabel={t(featureKey[option])}
                           accessibilityState={{ checked: on }}
                           style={[styles.replyChip, on && styles.replyChipOn]}
                           onPress={() => {
                             haptic.select();
-                            setPicked((all) => (on ? all.filter((k) => k !== option.key) : [...all, option.key]));
+                            setPicked((all) => (on ? all.filter((k) => k !== option) : [...all, option]));
                           }}
                         >
-                          <Text style={[styles.replyChipText, on && styles.replyChipTextOn]}>{option.label}</Text>
+                          <Text style={[styles.replyChipText, on && styles.replyChipTextOn]}>{t(featureKey[option])}</Text>
                         </PressableScale>
                       );
                     })}
                   </View>
-                  <Button label={picked.length ? "Done" : "None of these"} variant="dark" onPress={() => submitFeatures(picked)} />
+                  <Button label={t(picked.length ? "common.done" : "wiz.chat.none")} variant="dark" onPress={() => submitFeatures(picked)} />
                 </View>
               ) : currentQuestion.quickReplies ? (
                 <View style={styles.chipRow}>
@@ -860,17 +1035,17 @@ export default function AiListingBuilder() {
                       style={styles.replyChip}
                       onPress={() => {
                         haptic.select();
-                        answerCurrentQuestion(qr.label, qr.value);
+                        answerCurrentQuestion(t(qr.label), qr.value);
                       }}
                     >
-                      <Text style={styles.replyChipText}>{qr.label}</Text>
+                      <Text style={styles.replyChipText}>{t(qr.label)}</Text>
                     </PressableScale>
                   ))}
                   {currentQuestion.count ? (
                     <PressableScale
                       pressedScale={0.95}
                       accessibilityRole="button"
-                      accessibilityLabel="Enter another number"
+                      accessibilityLabel={t("wiz.chat.otherNumber")}
                       style={styles.replyChip}
                       onPress={() => {
                         haptic.select();
@@ -888,7 +1063,7 @@ export default function AiListingBuilder() {
                     style={styles.chatInput}
                     value={textAnswer}
                     onChangeText={setTextAnswer}
-                    placeholder="Type your answer"
+                    placeholder={t("wiz.chat.answerField")}
                     placeholderTextColor={colors.textSecondary}
                     keyboardType={currentQuestion.keyboardType ?? "default"}
                     onSubmitEditing={submitTextAnswer}
@@ -896,7 +1071,7 @@ export default function AiListingBuilder() {
                   <PressableScale
                     pressedScale={0.9}
                     accessibilityRole="button"
-                    accessibilityLabel="Send answer"
+                    accessibilityLabel={t("wiz.chat.send")}
                     style={[styles.sendButton, !textAnswer.trim() && styles.sendIdle]}
                     onPress={submitTextAnswer}
                   >
@@ -910,13 +1085,41 @@ export default function AiListingBuilder() {
         </StepFrame>
       )}
 
+      {step === "details" && (
+        <StepFrame>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+          <Text style={styles.stepTitle}>{t("details.title")}</Text>
+          <Text style={styles.stepBody}>{t("details.hint")}</Text>
+          {questionId !== null && questionId !== "none" ? (
+            <View style={[styles.bubble, styles.bubbleAi, styles.asking]} accessibilityLiveRegion="polite">
+              <View style={styles.aiLabelRow}>
+                <ZMark size={10} color={colors.primaryDark} />
+                <Text style={styles.aiLabel}>Zouza</Text>
+              </View>
+              <Text style={styles.bubbleTextAi}>{questionText}</Text>
+            </View>
+          ) : null}
+          <ConfirmationsPanel confirmations={confirmations} onRespond={answerConfirmation} />
+          <DetailsEditor
+            value={details}
+            onChange={setDetails}
+            mode={ctxNow.mode}
+            rent={ctxNow.price_monthly}
+            onRentChange={(n) => setPriceInput(n ? String(n) : "")}
+            amenities={amenities}
+          />
+          <ListerChoice value={lister} onChange={setLister} />
+        </ScrollView>
+        </StepFrame>
+      )}
+
       {step === "generating" && (
         <StepFrame>
         <View style={styles.centered}>
           <View style={styles.generatingIcon}>
             <ZMark size={32} color={colors.primaryDark} />
           </View>
-          <Text style={styles.centeredTitle}>Suzi is writing your listing</Text>
+          <Text style={styles.centeredTitle}>{t("wiz.writing.title")}</Text>
           <View style={{ alignSelf: "stretch", marginTop: spacing.lg }}>
             {generationStages.map((stage, i) => (
               <View key={stage} style={styles.stageRow}>
@@ -925,7 +1128,7 @@ export default function AiListingBuilder() {
                   size={20}
                   color={i < stageIndex ? colors.success : i === stageIndex ? colors.text : colors.border}
                 />
-                <Text style={[styles.stageText, i <= stageIndex && styles.stageTextActive]}>{stage}</Text>
+                <Text style={[styles.stageText, i <= stageIndex && styles.stageTextActive]}>{t(stage)}</Text>
               </View>
             ))}
           </View>
@@ -936,16 +1139,16 @@ export default function AiListingBuilder() {
       {step === "review" && generated && (
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
-          <Text style={styles.stepTitle}>Review your listing</Text>
-          <Text style={styles.stepBody}>Everything below was written by Suzi. Edit anything before publishing.</Text>
+          <Text style={styles.stepTitle}>{t("wiz.review.title")}</Text>
+          <Text style={styles.stepBody}>{t("wiz.review.body")}</Text>
 
-          <TextField label="Title" value={generated.title} onChangeText={(v) => setGenerated({ ...generated, title: v })} />
-          <TextField label="Short summary" value={generated.short_summary} onChangeText={(v) => setGenerated({ ...generated, short_summary: v })} multiline />
-          <TextField label="Description" value={generated.long_description} onChangeText={(v) => setGenerated({ ...generated, long_description: v })} multiline />
+          <TextField label={t("edit.title")} style={ownWords} value={generated.title} onChangeText={(v) => editText({ title: v })} />
+          <TextField label={t("edit.summary")} style={ownWords} value={generated.short_summary} onChangeText={(v) => editText({ short_summary: v })} multiline />
+          <TextField label={t("edit.description")} style={ownWords} value={generated.long_description} onChangeText={(v) => editText({ long_description: v })} multiline />
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>Highlights</Text>
+          <Text style={styles.reviewSection}>{t("wiz.review.highlights")}</Text>
           {generated.feature_bullets.map((f) => (
             <View key={f} style={styles.bulletRow}>
               <Ionicons name="checkmark" size={18} color={colors.text} />
@@ -955,7 +1158,7 @@ export default function AiListingBuilder() {
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>{generated.lifestyle_paragraph ? "Lifestyle & location" : "Location"}</Text>
+          <Text style={styles.reviewSection}>{t(generated.lifestyle_paragraph ? "wiz.review.lifestyle" : "wiz.review.location")}</Text>
           {generated.lifestyle_paragraph ? <Text style={[styles.paragraph, { marginBottom: spacing.sm }]}>{generated.lifestyle_paragraph}</Text> : null}
           <Text style={styles.paragraph}>{generated.location_paragraph}</Text>
 
@@ -963,18 +1166,18 @@ export default function AiListingBuilder() {
 
           {generated.ideal_profile ? (
             <>
-              <Text style={styles.reviewSection}>Ideal tenant or buyer</Text>
+              <Text style={styles.reviewSection}>{t("wiz.review.ideal")}</Text>
               <Text style={styles.paragraph}>{generated.ideal_profile}</Text>
               <Divider gap={spacing.md} />
             </>
           ) : null}
 
-          <Text style={styles.reviewSection}>Price explanation</Text>
+          <Text style={styles.reviewSection}>{t("wiz.review.price")}</Text>
           <Text style={styles.paragraph}>{generated.price_explanation}</Text>
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>Things to know</Text>
+          <Text style={styles.reviewSection}>{t("home.faq")}</Text>
           {generated.faq.map((item, i) => (
             <View key={item.question} style={[styles.faqRow, i === generated.faq.length - 1 && { borderBottomWidth: 0 }]}>
               <Text style={styles.faqQ}>{item.question}</Text>
@@ -984,7 +1187,7 @@ export default function AiListingBuilder() {
 
           <Divider gap={spacing.md} />
 
-          <Text style={styles.reviewSection}>What Suzi knows about this property</Text>
+          <Text style={styles.reviewSection}>{t("wiz.review.knows")}</Text>
           {generated.agent_knowledge_base.map((k) => (
             <View key={k} style={styles.bulletRow}>
               <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.text} />
@@ -999,23 +1202,25 @@ export default function AiListingBuilder() {
       {step === "preview" && generated && (
         <StepFrame>
         <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.stepTitle}>Here’s how it will look</Text>
-          <Text style={styles.stepBody}>This is the card renters and buyers will see in search.</Text>
+          <Text style={styles.stepTitle}>{t("wiz.preview.title")}</Text>
+          <Text style={styles.stepBody}>{t("wiz.preview.body")}</Text>
+          {checking ? <Text style={styles.photoNote} accessibilityLiveRegion="polite">{t("confirm.checking")}</Text> : null}
+          <BlockersNotice blockers={blockers} onFix={askAgain} />
           <View style={styles.previewCard}>
-            {images.length > 0 ? <Image source={{ uri: images[0] }} style={styles.previewImage} contentFit="cover" transition={motion.image} /> : <View style={[styles.previewImage, { backgroundColor: colors.bgSecondary }]} />}
+            {cover ? <Image source={{ uri: cover.uri }} style={styles.previewImage} contentFit="cover" transition={motion.image} /> : <View style={[styles.previewImage, { backgroundColor: colors.bgSecondary }]} />}
             <View style={styles.previewBody}>
               <View style={styles.previewTitleRow}>
                 <Text style={styles.previewTitle} numberOfLines={1}>{generated.title}</Text>
                 <View style={styles.previewRating}>
                   <Ionicons name="star" size={12} color={colors.text} />
-                  <Text style={styles.previewRatingText}>New</Text>
+                  <Text style={styles.previewRatingText}>{t("listing.new")}</Text>
                 </View>
               </View>
               <Text style={styles.previewMeta}>{addressArea}, {city}</Text>
               <Text style={styles.previewMeta} numberOfLines={2}>{generated.short_summary}</Text>
               <Text style={styles.previewPrice}>
                 <Text style={styles.previewPriceAmount}>{formattedPrice}</Text>
-                {answers.positioning === "sale" ? null : <Text style={styles.previewPriceUnit}> month</Text>}
+                {answers.positioning === "sale" ? null : <Text style={styles.previewPriceUnit}> {t("wiz.price.perMonth")}</Text>}
               </Text>
             </View>
           </View>
@@ -1029,38 +1234,39 @@ export default function AiListingBuilder() {
           <Animated.View entering={nativeOnly(ZoomIn.springify().damping(motion.springWater.damping).stiffness(motion.springWater.stiffness).mass(motion.springWater.mass))}>
             <Ionicons name="checkmark-circle" size={64} color={colors.success} />
           </Animated.View>
-          <Text style={styles.centeredTitle}>Your listing is live</Text>
+          <Text style={styles.centeredTitle}>{savedAs === "draft" ? t("draft.savedTitle") : t("wiz.live.title")}</Text>
           <Text style={styles.centeredBody}>
-            People searching on Zouza can find it now.
+            {savedAs === "draft" ? t("draft.saved") : t("wiz.live.body")}
           </Text>
-          <Button label="View listing" style={{ marginTop: spacing.xl, alignSelf: "stretch" }} onPress={() => publishedId && router.replace(`/listing/${publishedId}`)} />
-          <Button label="See it on the map" variant="outline" style={{ marginTop: spacing.sm, alignSelf: "stretch" }} onPress={() => router.replace("/(tabs)")} />
-          {geo?.approximate ? <Text style={styles.centeredBody}>The pin uses the area’s centre until you add a precise address.</Text> : null}
+          {planSaved === false ? <Text style={styles.centeredBody} accessibilityRole="alert">{t("plan.saveFailed")}</Text> : null}
+          {planSaved && publishedId ? <PlanOnWeb listingId={publishedId} /> : null}
+          {detailsDropped ? <Text style={styles.centeredBody} accessibilityRole="alert">{t("details.notStored")}</Text> : null}
+          {savedAs === "draft" ? <Button label={t("draft.openDashboard")} style={{ marginTop: spacing.xl, alignSelf: "stretch" }} onPress={() => router.replace("/owner-dashboard")} /> : null}
+          <Button label={t("edit.view")} variant={savedAs === "draft" ? "outline" : "primary"} style={{ marginTop: savedAs === "draft" ? spacing.sm : spacing.xl, alignSelf: "stretch" }} onPress={() => publishedId && router.replace(`/listing/${publishedId}`)} />
+          {savedAs === "published" ? <Button label={t("wiz.live.map")} variant="outline" style={{ marginTop: spacing.sm, alignSelf: "stretch" }} onPress={() => router.replace("/(tabs)")} /> : null}
+          {geo?.approximate ? <Text style={styles.centeredBody}>{t("wiz.live.pin")}</Text> : null}
         </View>
         </StepFrame>
       )}
 
-      {guide.canListen && (step === "photos" || step === "address" || step === "price" || step === "chat" || step === "review" || step === "preview") ? (
-        <View style={styles.voiceRow} pointerEvents="box-none">
-          <PressableScale pressedScale={0.95} haptics accessibilityRole="button" onPress={guide.listening ? () => void guide.finish() : guide.listenAgain} style={[styles.voicePill, guide.listening && styles.voicePillActive]} hitSlop={8}>
-            <Ionicons name={guide.listening ? "checkmark" : "mic"} size={16} color={colors.white} />
-            <Text style={styles.voicePillText}>{guide.listening ? "Done" : "Answer by voice"}</Text>
-          </PressableScale>
-        </View>
-      ) : null}
+      {guide.canListen && (guide.voice.isOpen || showFooter || step === "chat") ? <VoiceControls voice={guide.voice} onOpen={guide.listenAgain} style={styles.voiceRow} /> : null}
 
-      {showFooter && step === "preview" && needsAccount ? (
-        <Text style={styles.gateNote}>Log in or create an account to publish. Your listing stays here.</Text>
+      {canSaveDraft && needsAccount ? (
+        <Text style={styles.gateNote}>{t("wiz.logInNote")}</Text>
       ) : null}
-      {showFooter && step === "preview" && publishError ? <Text style={styles.gateNote}>{publishError}</Text> : null}
+      {canSaveDraft && publishError ? <Text style={styles.gateNote}>{publishError}</Text> : null}
       {showFooter ? (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
-          <Button label="Back" variant="link" onPress={() => (step === "photos" ? router.back() : goBack())} />
+          {canSaveDraft ? (
+            <Button label={t("draft.save")} variant="link" loading={publishing === "draft"} disabled={publishing !== null} onPress={() => void save("draft")} />
+          ) : (
+            <Button label={t("common.back")} variant="link" onPress={() => (step === "photos" ? router.back() : goBack())} />
+          )}
           <Button
             label={footer[step].label}
             variant={step === "preview" ? "primary" : "dark"}
-            disabled={footer[step].disabled}
-            loading={step === "preview" && publishing}
+            disabled={footer[step].disabled || publishing !== null}
+            loading={step === "preview" && publishing === "published"}
             onPress={footer[step].onPress}
             style={{ minWidth: 120 }}
           />
@@ -1077,6 +1283,17 @@ function StepFrame({ children }: PropsWithChildren) {
       {children}
     </Reveal>
   );
+}
+
+/** The database's word for each kind of offer. Rent-to-own is a rental with terms. */
+function modeFor(positioning: Positioning): Listing["mode"] {
+  return positioning === "sale" ? "buy" : positioning === "rent_holiday" ? "stay" : "rent";
+}
+
+/** Database columns use null for "not stated", the app's listing leaves the field out. */
+function undefinedForNull(columns: ReturnType<typeof columnsFor>): Partial<Listing> & Pick<Listing, "pool" | "garage"> {
+  const { pool, garage, ...rest } = columns;
+  return { ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v ?? undefined])), pool, garage };
 }
 
 /** Fresh ids for listings and uploads; kept outside the component so the render stays pure. */
@@ -1098,12 +1315,12 @@ const styles = StyleSheet.create({
   progressTrack: { height: 4, backgroundColor: colors.bgTertiary },
   progressFill: { height: 4, backgroundColor: colors.text },
   stepFrame: { flex: 1 },
-  content: { padding: spacing.lg, paddingBottom: 120 },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   stepTitle: { ...typography.display, color: colors.text, marginTop: spacing.sm },
-  voiceRow: { alignItems: "center", paddingVertical: spacing.sm },
-  voicePill: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, height: 36, borderRadius: radius.pill, backgroundColor: colors.primary },
-  voicePillActive: { backgroundColor: colors.success },
-  voicePillText: { ...typography.smallBold, color: colors.white },
+  voiceRow: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  photoNote: { ...typography.small, color: colors.textSecondary, marginBottom: spacing.md },
+  plan: { marginTop: spacing.lg },
+  asking: { marginBottom: spacing.lg },
   stepBody: { ...typography.body, color: colors.textSecondary, marginTop: spacing.md, marginBottom: spacing.xl },
 
   uploadDropzone: {
@@ -1112,37 +1329,23 @@ const styles = StyleSheet.create({
   },
   uploadTitle: { ...typography.bodyBold, color: colors.text, marginTop: spacing.md },
   uploadBody: { ...typography.small, color: colors.textSecondary, marginTop: 2 },
-  photoGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm + 2 },
-  photoTile: { width: "47.5%", aspectRatio: 1, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.bgSecondary },
-  photoTileCover: { width: "100%", aspectRatio: 3 / 2 },
-  photoImage: { width: "100%", height: "100%" },
-  coverBadge: { position: "absolute", top: spacing.sm + 2, left: spacing.sm + 2 },
-  removePhoto: {
-    position: "absolute", top: spacing.sm, right: spacing.sm, width: 28, height: 28, borderRadius: 14,
-    backgroundColor: colors.white, alignItems: "center", justifyContent: "center", ...shadow.float,
-  },
-  addPhotoTile: {
-    width: "47.5%", aspectRatio: 1, borderRadius: radius.md, borderWidth: 1, borderColor: colors.text, borderStyle: "dashed",
-    alignItems: "center", justifyContent: "center", backgroundColor: colors.white,
-  },
-  addPhotoLabel: { ...typography.smallMedium, color: colors.text, marginTop: spacing.xs },
 
   priceEntry: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginTop: spacing.lg },
-  priceCurrency: { fontSize: 44, fontWeight: "700", color: colors.text, marginRight: 4 },
-  priceInput: { fontSize: 56, fontWeight: "700", color: colors.text, minWidth: 80, textAlign: "center", padding: 0 },
+  priceCurrency: { fontSize: 44, fontWeight: "700", color: colors.text, marginEnd: 4 },
+  priceInput: { fontSize: 56, fontWeight: "700", color: colors.text, minWidth: 80, flexShrink: 1, textAlign: "center", padding: 0 },
   modeSwitch: { flexDirection: "row", alignSelf: "center", backgroundColor: colors.bgSecondary, borderRadius: radius.pill, padding: 4, marginTop: spacing.lg },
-  modeOption: { paddingVertical: spacing.sm, paddingHorizontal: spacing.xl, borderRadius: radius.pill },
+  modeOption: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.pill },
   modeOptionActive: { backgroundColor: colors.white, ...shadow.card },
   modeText: { ...typography.bodyBold, color: colors.textSecondary },
   modeTextActive: { color: colors.text },
-  priceUnit: { ...typography.h3, color: colors.textSecondary, marginLeft: spacing.xs, alignSelf: "flex-end", marginBottom: spacing.sm },
+  priceUnit: { ...typography.h3, color: colors.textSecondary, marginStart: spacing.xs, alignSelf: "flex-end", marginBottom: spacing.sm, flexShrink: 0 },
   countError: { ...typography.small, color: colors.error, marginTop: spacing.xs },
   priceHint: { ...typography.small, color: colors.textSecondary, textAlign: "center", marginTop: spacing.lg },
 
   chatContent: { padding: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm },
   bubble: { paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, borderRadius: radius.lg + 2, maxWidth: "85%" },
-  bubbleAi: { backgroundColor: colors.bgSecondary, alignSelf: "flex-start", borderBottomLeftRadius: radius.xs },
-  bubbleUser: { backgroundColor: colors.text, alignSelf: "flex-end", borderBottomRightRadius: radius.xs },
+  bubbleAi: { backgroundColor: colors.bgSecondary, alignSelf: "flex-start", borderBottomStartRadius: radius.xs },
+  bubbleUser: { backgroundColor: colors.text, alignSelf: "flex-end", borderBottomEndRadius: radius.xs },
   aiLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 2 },
   aiLabel: { ...typography.microBold, color: colors.primaryDark },
   bubbleTextAi: { ...typography.body, fontSize: 15, lineHeight: 21, color: colors.text },
@@ -1151,7 +1354,7 @@ const styles = StyleSheet.create({
   chipRow: { flexDirection: "row", flexWrap: "wrap" },
   replyChip: {
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, borderRadius: radius.pill,
-    paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, marginRight: spacing.sm, marginBottom: spacing.sm,
+    paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.md, marginEnd: spacing.sm, marginBottom: spacing.sm,
   },
   replyChipOn: { backgroundColor: colors.text, borderColor: colors.text },
   replyChipTextOn: { color: colors.white },
@@ -1194,7 +1397,7 @@ const styles = StyleSheet.create({
 
   gateNote: { ...typography.small, color: colors.textSecondary, textAlign: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
   footer: {
-    position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.divider,
   },
 });

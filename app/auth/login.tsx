@@ -3,33 +3,37 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { brand, colors, radius, spacing, typography } from "../../constants/theme";
+import { colors, radius, spacing, typography } from "../../constants/theme";
 import { Button } from "../../components/ui/Button";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { resendConfirmation, signIn } from "../../lib/auth/service";
-import { authErrorMessage } from "../../lib/auth/errors";
+import { authErrorKey } from "../../lib/auth/errors";
+import { useT } from "../../lib/i18n/native";
+import { Sentence } from "../../components/ui/Sentence";
+import { arrowIcon } from "../../components/ui/Arrow";
 import { checkLogin } from "../../lib/auth/validate";
 import { useLeaveAuth } from "../../lib/auth/useLeaveAuth";
 
 /** Airbnb "Log in or sign up" sheet: centered title, grouped inputs, gradient Continue, "or" divider, outline alternatives. */
 export default function LoginScreen() {
+  const t = useT();
   const leave = useLeaveAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{ code: string | null; text: string } | null>(null);
+  const [error, setError] = useState<{ code: string | null; key: string } | null>(null);
   const [resend, setResend] = useState<"idle" | "sending" | "sent">("idle");
 
   async function handleLogin() {
     const problem = checkLogin(email, password);
-    if (problem) return setError({ code: null, text: problem });
+    if (problem) return setError({ code: null, key: problem });
     setLoading(true);
     setError(null);
     setResend("idle");
     try {
       const result = await signIn(email, password);
       if (result.ok) leave();
-      else setError({ code: result.code, text: authErrorMessage(result.code) });
+      else setError({ code: result.code, key: authErrorKey(result.code) });
     } finally {
       setLoading(false);
     }
@@ -41,60 +45,66 @@ export default function LoginScreen() {
     if (r.ok) setResend("sent");
     else {
       setResend("idle");
-      setError({ code: r.code, text: authErrorMessage(r.code) });
+      setError({ code: r.code, key: authErrorKey(r.code) });
     }
   }
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScreenHeader title="Log in or sign up" leading="close" onLeading={leave} />
+      <ScreenHeader title={t("account.login.title")} leading="close" onLeading={leave} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Welcome to {brand.name}</Text>
+        <Text style={styles.title}>{t("account.welcome")}</Text>
 
         <View style={styles.group}>
           <View style={[styles.field, styles.fieldTop]}>
-            <Text style={styles.fieldLabel}>Email</Text>
-            <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder="you@example.com" placeholderTextColor={colors.textTertiary} />
+            <Text style={styles.fieldLabel}>{t("account.email")}</Text>
+            <TextInput style={styles.input} value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder={t("account.email.placeholder")} placeholderTextColor={colors.textTertiary} />
           </View>
           <View style={[styles.field, styles.fieldBottom]}>
-            <Text style={styles.fieldLabel}>Password</Text>
+            <Text style={styles.fieldLabel}>{t("account.password")}</Text>
             <TextInput style={styles.input} value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" textContentType="password" placeholder="••••••••" placeholderTextColor={colors.textTertiary} />
           </View>
         </View>
-        <Text style={styles.hint}>We’ll never share your email. Owners log in to manage listings and messages.</Text>
-        {error ? <Text style={styles.error}>{error.text}</Text> : null}
+        <Text style={styles.hint}>{t("account.login.hint")}</Text>
+        {error ? <Text style={styles.error}>{t(error.key)}</Text> : null}
         {error?.code === "email_not_confirmed" ? (
           resend === "sent" ? (
-            <Text style={styles.hint}>Sent. Check your inbox on this iPhone.</Text>
+            <Text style={styles.hint}>{t("account.sentInbox")}</Text>
           ) : (
             <Pressable onPress={handleResend} disabled={resend === "sending"} accessibilityRole="button" style={{ marginTop: spacing.sm, alignSelf: "flex-start" }}>
-              <Text style={styles.link}>{resend === "sending" ? "Sending…" : "Resend confirmation email"}</Text>
+              <Text style={styles.link}>{t(resend === "sending" ? "account.sending" : "account.resend")}</Text>
             </Pressable>
           )
         ) : null}
 
-        <Button label="Continue" loading={loading} onPress={handleLogin} style={{ marginTop: spacing.lg }} />
+        <Button label={t("common.continue")} loading={loading} onPress={handleLogin} style={{ marginTop: spacing.lg }} />
 
         <View style={styles.orRow}>
           <View style={styles.orLine} />
-          <Text style={styles.orText}>or</Text>
+          <Text style={styles.orText}>{t("app.or")}</Text>
           <View style={styles.orLine} />
         </View>
 
-        <Button label="Create an account" variant="outline" icon="person-add-outline" onPress={() => router.push("/auth/signup")} />
-        <Button label="Continue without an account" variant="outline" icon="arrow-forward-outline" style={{ marginTop: spacing.md }} onPress={leave} />
+        <Button label={t("account.create")} variant="outline" icon="person-add-outline" onPress={() => router.push("/auth/signup")} />
+        <Button label={t("account.without")} variant="outline" icon={arrowIcon("go")} style={{ marginTop: spacing.md }} onPress={leave} />
 
         <Pressable onPress={() => router.push("/auth/forgot-password")} style={{ marginTop: spacing.xl, alignSelf: "center" }}>
-          <Text style={styles.link}>Forgot password?</Text>
+          <Text style={styles.link}>{t("account.forgot")}</Text>
         </Pressable>
 
         <View style={styles.footnote}>
           <Ionicons name="lock-closed-outline" size={14} color={colors.textSecondary} />
           <Text style={styles.footnoteText}>
-            How we handle your data:{" "}
-            <Text style={styles.footnoteLink} accessibilityRole="link" onPress={() => router.push("/legal/privacy")}>
-              privacy policy
-            </Text>
+            <Sentence
+              text={t("account.data")}
+              parts={{
+                privacy: (
+                  <Text style={styles.footnoteLink} accessibilityRole="link" onPress={() => router.push("/legal/privacy")}>
+                    {t("account.data.link")}
+                  </Text>
+                ),
+              }}
+            />
           </Text>
         </View>
       </ScrollView>
